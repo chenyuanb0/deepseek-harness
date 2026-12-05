@@ -315,7 +315,7 @@ function buildWorkflow(config, input) {
   const seed = Number.isFinite(input.seed)
     ? Math.trunc(input.seed)
     : Math.floor(Math.random() * 2147483647)
-  const count = Number.isFinite(input.count) ? Math.min(4, Math.max(1, Math.trunc(input.count))) : 1
+  const count = Number.isFinite(input.count) ? Math.min(8, Math.max(1, Math.trunc(input.count))) : 1
   const steps = Number.isFinite(input.steps) ? Math.min(60, Math.max(4, Math.trunc(input.steps))) : config.steps
   const cfg = Number.isFinite(input.cfg) ? Math.min(20, Math.max(1, input.cfg)) : config.cfg
   const lora = typeof input.lora === 'string' && input.lora !== '' ? input.lora : config.lora

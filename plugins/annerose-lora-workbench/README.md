@@ -82,6 +82,18 @@ right, with the prompt, seed and frame under each side. **Sample again** reruns
 it with a new seed; every comparison run is written to the history database, so
 it also shows up in the outputs list and in that record's generation strip.
 
+## Reading aid and storyboard
+
+Under the prompt, **Chinese gloss (中文对照)** renders the English tags in
+Chinese with a local tag dictionary. It is a reading aid only — the prompt sent
+to ComfyUI is never changed.
+
+The **Storyboard (剧本)** tab turns a one-shot-per-line script into a sequence:
+every line is sampled as a scene with the current LoRA, strength and trigger,
+the storyboard shows each scene with its Chinese gloss, and a scene can be
+regenerated on its own. The script and its scenes are kept in this browser; the
+images are ordinary history rows.
+
 ## History database
 
 Every run is recorded in SQLite at `D:\lora-work\workbench.db`

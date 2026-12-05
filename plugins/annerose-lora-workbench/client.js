@@ -26,8 +26,97 @@ window.__ModuleLoader__.load({
     const STORAGE_KEY = 'annerose-workbench.preferences.v3'
     /** Ratings the records carry, in the order the filter shows them. */
     const RATING_VALUES = ['sensitive', 'questionable', 'explicit']
+
+    /**
+     * A reading aid, not a prompt transformation: common booru tags rendered
+     * in Chinese for the person looking at the table. Unknown tags stay as-is.
+     */
+    const TAG_ZH = {
+      '1girl': '一个女孩', '1boy': '一个男孩', '2girls': '两个女孩', 'solo': '单人',
+      'multiple_boys': '多名男性', 'male_focus': '男性主体', 'girl': '女孩', 'boy': '男孩',
+      'masterpiece': '杰作', 'best_quality': '最佳质量', 'amazing_quality': '极佳质量',
+      'high_quality': '高质量', 'absurdres': '超高分辨率', 'long_hair': '长发',
+      'short_hair': '短发', 'black_hair': '黑发', 'brown_hair': '棕发',
+      'blonde_hair': '金发', 'white_hair': '白发', 'silver_hair': '银发',
+      'blue_hair': '蓝发', 'red_hair': '红发', 'purple_hair': '紫发',
+      'yellow_eyes': '黄瞳', 'blue_eyes': '蓝瞳', 'red_eyes': '红瞳',
+      'green_eyes': '绿瞳', 'purple_eyes': '紫瞳', 'black_eyes': '黑瞳',
+      'pointy_ears': '尖耳', 'elf': '精灵', 'horns': '角', 'tail': '尾巴',
+      'breasts': '胸部', 'large_breasts': '大胸', 'huge_breasts': '巨乳',
+      'medium_breasts': '中等胸', 'small_breasts': '小胸', 'cleavage': '乳沟',
+      'navel': '肚脐', 'collarbone': '锁骨', 'thighs': '大腿', 'thick_thighs': '粗大腿',
+      'ass': '臀部', 'large_ass': '大臀', 'pussy': '女阴', 'penis': '阴茎',
+      'testicles': '睾丸', 'cum': '精液', 'cum_on_body': '身体上的精液',
+      'cum_on_breasts': '胸上的精液', 'paizuri': '乳交', 'fellatio': '口交',
+      'sex': '性交', 'pov': '第一人称视角', 'hetero': '异性', 'yuri': '百合',
+      'bra': '胸罩', 'black_bra': '黑色胸罩', 'panties': '内裤',
+      'black_panties': '黑色内裤', 'lingerie': '内衣', 'underwear': '内衣',
+      'underwear_only': '只穿内衣', 'garter_belt': '吊袜带', 'black_garter_belt': '黑色吊袜带',
+      'thighhighs': '大腿袜', 'black_thighhighs': '黑色大腿袜', 'stockings': '丝袜',
+      'pantyhose': '连裤袜', 'bikini': '比基尼', 'swimsuit': '泳装',
+      'dress': '连衣裙', 'skirt': '裙子', 'shirt': '衬衫', 'uniform': '制服',
+      'school_uniform': '校服', 'serafuku': '水手服', 'kimono': '和服',
+      'hoodie': '连帽衫', 'jacket': '夹克', 'gloves': '手套', 'boots': '靴子',
+      'high_heels': '高跟鞋', 'jewelry': '首饰', 'earrings': '耳环',
+      'necklace': '项链', 'choker': '颈环', 'ribbon': '缎带', 'bow': '蝴蝶结',
+      'hair_ornament': '发饰', 'hairband': '发带', 'hat': '帽子', 'glasses': '眼镜',
+      'smile': '微笑', 'grin': '咧嘴笑', 'blush': '脸红', 'expressionless': '无表情',
+      'serious': '严肃', 'angry': '生气', 'sad': '悲伤', 'surprised': '惊讶',
+      'smug': '得意', 'seductive': '诱惑', 'looking_at_viewer': '看向观者',
+      'looking_back': '回头看', 'looking_down': '向下看', 'looking_up': '向上看',
+      'eye_contact': '对视', 'closed_eyes': '闭眼', 'half-closed_eyes': '半闭眼',
+      'open_mouth': '张嘴', 'parted_lips': '微启嘴唇', 'tongue': '舌头',
+      'sweat': '汗', 'sweatdrop': '汗滴', 'tears': '眼泪',
+      'sitting': '坐姿', 'standing': '站姿', 'kneeling': '跪姿', 'lying': '躺姿',
+      'on_back': '仰卧', 'on_stomach': '俯卧', 'on_bed': '在床上',
+      'on_side': '侧卧', 'all_fours': '四肢着地', 'squatting': '蹲姿',
+      'crossed_legs': '翘腿', 'spread_legs': '张开双腿', 'legs_up': '抬腿',
+      'arms_up': '举手', 'arms_behind_back': '双手背后', 'hand_on_hip': '手插腰',
+      'hand_on_own_chest': '手放胸口', 'hand_up': '抬手', 'hair_flip': '拨发',
+      'bed': '床', 'bedroom': '卧室', 'indoors': '室内', 'outdoors': '室外',
+      'room': '房间', 'window': '窗户', 'curtains': '窗帘', 'carpet': '地毯',
+      'wooden_floor': '木地板', 'lamp': '灯', 'table': '桌子', 'chair': '椅子',
+      'sofa': '沙发', 'bathroom': '浴室', 'beach': '海滩', 'ocean': '海洋',
+      'sky': '天空', 'forest': '森林', 'garden': '花园', 'city': '城市',
+      'night': '夜晚', 'day': '白天', 'sunset': '日落', 'sunlight': '阳光',
+      'backlighting': '逆光', 'soft_lighting': '柔光', 'cinematic_lighting': '电影光',
+      'depth_of_field': '景深', 'blurry_background': '背景虚化', 'from_above': '俯视',
+      'from_below': '仰视', 'from_side': '侧视', 'from_behind': '背视',
+      'full_body': '全身', 'upper_body': '上半身', 'cowboy_shot': '七分身',
+      'close-up': '特写', 'portrait': '肖像', 'wide_shot': '广角',
+      'watermark': '水印', 'signature': '签名', 'text': '文字', 'censored': '打码',
+      'uncensored': '无码', 'mosaic_censoring': '马赛克', 'patreon_username': 'Patreon 用户名',
+      'commission': '委托', 'illustration': '插画', 'sketch': '草图',
+      'monochrome': '单色', 'greyscale': '灰度', 'color': '彩色',
+      'wet': '湿润', 'wet_clothes': '湿衣', 'wet_skin': '湿润皮肤',
+      'oiled_skin': '油亮皮肤', 'shiny_skin': '光泽皮肤', 'sweat_on_skin': '皮肤上的汗',
+      'head_tilt': '歪头', 'head_rest': '托腮', 'hand_on_face': '手抚脸',
+      'pillow': '枕头', 'blanket': '毯子', 'sheets': '床单', 'mirror': '镜子',
+    }
+
+    /**
+     * Render a tag prompt in Chinese for reading only; the prompt sent to the
+     * model is never changed by this.
+     * @param text - the English tag prompt.
+     * @returns a Chinese gloss, unknown tags left as plain words.
+     */
+    function translatePrompt(text) {
+      if (typeof text !== 'string' || text.trim() === '') return ''
+      return text.split(',')
+        .map((raw) => {
+          const cleaned = raw.trim().replace(/^\(+/, '').replace(/\)+$/, '')
+          const tag = cleaned.split(':')[0].trim().toLowerCase()
+          if (tag === '') return ''
+          return TAG_ZH[tag] ?? tag.replace(/_/gu, ' ')
+        })
+        .filter(part => part !== '')
+        .join('，')
+    }
     /** Tabs of the workbench, in display order. */
-    const TABS = ['gallery', 'board', 'outputs', 'dataset', 'ideas', 'favorites']
+    const TABS = ['gallery', 'board', 'outputs', 'dataset', 'story', 'ideas', 'favorites']
+
+    /** Local key for the storyboard draft. */
+    const STORY_KEY = 'annerose-workbench.story.v1'
 
     const STYLE_ID = 'annerose-workbench-styles'
     const CSS = `
@@ -89,6 +178,22 @@ window.__ModuleLoader__.load({
 .aw-compareFoot{flex:none;display:flex;align-items:center;gap:12px;color:rgba(255,255,255,.75);font-size:12px}
 .aw-check{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
 .aw-check input{accent-color:#4d6bfe}
+.aw-countInput{flex:none;width:62px;height:26px;text-align:center}
+.aw-zhText{font-family:inherit;font-size:12.5px;line-height:1.85;max-height:150px}
+.aw-storySide{width:320px;overflow:auto}
+.aw-storyForm{display:flex;flex-direction:column;gap:8px;padding:0 12px 16px}
+.aw-storyText{min-height:220px;max-height:46vh;resize:vertical}
+.aw-storyActions{display:flex;align-items:center;gap:10px}
+.aw-storyGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.aw-scene{min-width:0;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2);border-radius:10px;padding:8px}
+.aw-sceneHead{display:flex;align-items:center;gap:6px}
+.aw-sceneNo{font-size:12px;color:var(--dsw-alias-label-secondary)}
+.aw-sceneImage{display:block;width:100%;aspect-ratio:3/4;padding:0;border:0;border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-base);cursor:zoom-in}
+.aw-sceneImage img{display:block;width:100%;height:100%;object-fit:cover}
+.aw-sceneEmpty{display:flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-secondary);font-size:12px;text-align:center;cursor:default;padding:8px}
+.aw-scenePrompt{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-primary);max-height:64px;overflow:auto;overflow-wrap:anywhere}
+.aw-sceneZh{margin:0;font-size:11px;line-height:1.6;color:var(--dsw-alias-label-secondary);max-height:54px;overflow:auto}
+.aw-sceneActions{display:flex;justify-content:flex-end}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -289,6 +394,19 @@ window.__ModuleLoader__.load({
       seedLock: 'Lock',
       seedRandom: 'random',
       seedRoll: 'Roll a random seed and lock it',
+      zhGloss: 'Chinese gloss',
+      copyZh: 'Copy gloss',
+      tabStory: 'Storyboard',
+      storyTitle: 'Title',
+      storyScript: 'Script',
+      storyHint: 'One shot per line — each line becomes a prompt',
+      storyGenerate: 'Generate all scenes',
+      storyGenerating: 'Generating {done}/{total}',
+      storyBoard: 'Storyboard',
+      storyEmpty: 'Write a script or paste one shot per line, then generate.',
+      sceneEmpty: 'Not generated',
+      sceneFailed: 'Failed',
+      sceneAgain: 'Regenerate',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -400,6 +518,19 @@ window.__ModuleLoader__.load({
       seedLock: '锁定',
       seedRandom: '随机',
       seedRoll: '随机一个种子并锁定',
+      zhGloss: '中文对照',
+      copyZh: '复制中文',
+      tabStory: '剧本',
+      storyTitle: '标题',
+      storyScript: '剧本',
+      storyHint: '一行一幕，每行就是一句提示词',
+      storyGenerate: '生成全部',
+      storyGenerating: '生成中 {done}/{total}',
+      storyBoard: '分镜',
+      storyEmpty: '写一段剧本，或一行一幕粘进来，然后生成。',
+      sceneEmpty: '未生成',
+      sceneFailed: '失败',
+      sceneAgain: '重生成',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -501,6 +632,32 @@ window.__ModuleLoader__.load({
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
       } catch (error) {
         console.warn('annerose-workbench: could not save preferences:', error)
+      }
+    }
+
+    /** Read the storyboard draft kept in this browser. */
+    function readStory() {
+      try {
+        const raw = window.localStorage.getItem(STORY_KEY)
+        if (raw === null) return { title: '', text: '', scenes: [] }
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object') return { title: '', text: '', scenes: [] }
+        return {
+          title: typeof parsed.title === 'string' ? parsed.title : '',
+          text: typeof parsed.text === 'string' ? parsed.text : '',
+          scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
+        }
+      } catch {
+        return { title: '', text: '', scenes: [] }
+      }
+    }
+
+    /** Save the storyboard draft in this browser. */
+    function writeStory(value) {
+      try {
+        window.localStorage.setItem(STORY_KEY, JSON.stringify(value))
+      } catch {
+        // A full storage quota must not break the page.
       }
     }
 
@@ -671,6 +828,17 @@ window.__ModuleLoader__.load({
       h('path', { d: 'm3 14.2 7 3.4 7-3.4', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }))
     }
 
+    function BookGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'M10 4.6C8.4 3.4 6.3 3 4.2 3.2v12.4c2.1-.2 4.2.2 5.8 1.4 1.6-1.2 3.7-1.6 5.8-1.4V3.2C13.7 3 11.6 3.4 10 4.6Z',
+        stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round',
+      }),
+      h('path', { d: 'M10 4.8v12.2', stroke: 'currentColor', strokeWidth: 1.3 }))
+    }
+
     /** One thumbnail card in the gallery and favorites grids. */
     function Tile({ item, selected, favorite, onOpen, onToggleFavorite, t }) {
       return h('div', { className: 'aw-tile' },
@@ -779,6 +947,19 @@ window.__ModuleLoader__.load({
           })),
         h('div', { className: 'aw-field' },
           h('div', { className: 'aw-fieldHead' },
+            h('span', { className: 'aw-label' }, t('zhGloss')),
+            h('span', { className: 'aw-spacer' }),
+            h('button', {
+              type: 'button',
+              className: 'aw-button',
+              disabled: promptText === '',
+              'data-done': copied === 'zh' ? 'true' : 'false',
+              onClick: () => { onCopy('zh', translatePrompt(promptText)) },
+            }, copied === 'zh' ? t('copied') : t('copyZh'))),
+          h('p', { className: 'aw-text aw-zhText' },
+            translatePrompt(promptText) === '' ? t('noPrompt') : translatePrompt(promptText))),
+        h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' },
             h('span', { className: 'aw-label' }, t('negative')),
             h('span', { className: 'aw-spacer' }),
             h('button', {
@@ -849,13 +1030,27 @@ window.__ModuleLoader__.load({
             h('span', { className: 'aw-label' }, t('countLabel')),
             h('span', { className: 'aw-spacer' }),
             h('span', { className: 'aw-rangeValue' }, String(count))),
-          h('div', { className: 'aw-chips' }, [1, 2, 3, 4].map(value => h('button', {
-            key: value,
-            type: 'button',
-            className: 'aw-chip',
-            'aria-pressed': count === value ? 'true' : 'false',
-            onClick: () => { onCount(value) },
-          }, String(value)))),
+          h('div', { className: 'aw-chips' },
+            [1, 2, 3, 4].map(value => h('button', {
+              key: value,
+              type: 'button',
+              className: 'aw-chip',
+              'aria-pressed': count === value ? 'true' : 'false',
+              onClick: () => { onCount(value) },
+            }, String(value))),
+            h('input', {
+              className: 'aw-input aw-countInput',
+              type: 'number',
+              min: 1,
+              max: 8,
+              step: 1,
+              value: count,
+              'aria-label': t('countLabel'),
+              onChange: (event) => {
+                const next = Number(event.target.value)
+                if (Number.isFinite(next)) onCount(Math.min(8, Math.max(1, Math.trunc(next))))
+              },
+            })),
           h('div', { className: 'aw-fieldHead', style: { marginTop: '10px' } },
             h('span', { className: 'aw-label' }, t('seedLabel')),
             h('span', { className: 'aw-spacer' })),
@@ -981,6 +1176,10 @@ window.__ModuleLoader__.load({
       const [version, setVersion] = useState({ id: '', status: 'idle', items: [], error: '' })
       const [pickedImage, setPickedImage] = useState(null)
       const [compare, setCompare] = useState({ status: 'idle', error: '', item: null, result: null, seed: null })
+      const [story, setStory] = useState(readStory)
+      const [storyRunning, setStoryRunning] = useState(false)
+      const [storyProgress, setStoryProgress] = useState(0)
+      const [storyZoom, setStoryZoom] = useState(null)
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -1156,6 +1355,7 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => { writePreferences(preferences) }, [preferences])
+      useEffect(() => { writeStory(story) }, [story])
 
       useEffect(() => () => {
         if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
@@ -1389,6 +1589,88 @@ window.__ModuleLoader__.load({
         })
       }, [preferences.lora, preferences.strength, preferences.trigger, comfy.trigger, loadOutputs])
 
+      /** Sample one storyboard line and return its scene patch. */
+      const sampleScene = useCallback(async (scene, index) => {
+        const lora = preferences.lora === '' ? comfy.lora : preferences.lora
+        try {
+          const response = await fetch(`${ROUTE}/generate`, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({
+              id: `story-${Date.now()}-${String(index)}`,
+              prompt: scene.prompt,
+              negative: '',
+              width: 832,
+              height: 1216,
+              lora,
+              strength: preferences.strength,
+              trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
+              count: 1,
+            }),
+          })
+          const payload = await response.json().catch(() => ({}))
+          if (!response.ok || typeof payload?.error === 'string') {
+            throw new Error(typeof payload?.error === 'string' ? payload.error : `${String(response.status)} ${response.statusText}`.trim())
+          }
+          const image = Array.isArray(payload.images) ? payload.images[0] : undefined
+          if (image === undefined) throw new Error('ComfyUI 没有返回图片')
+          const raw = String(image.subfolder ?? '').replace(/\\/gu, '/')
+          const first = raw.split('/')[0]
+          const dir = first === 'annerose-workbench' || first === 'annerose' ? first : ''
+          const subfolder = dir === '' ? raw : raw.slice(dir.length + 1)
+          return {
+            ...scene,
+            status: 'done',
+            filename: image.filename,
+            dir,
+            subfolder,
+            type: image.type,
+            seed: typeof payload.seed === 'number' ? payload.seed : null,
+            error: '',
+          }
+        } catch (error) {
+          return { ...scene, status: 'error', error: error instanceof Error ? error.message : String(error) }
+        }
+      }, [preferences.lora, preferences.strength, preferences.trigger, comfy.lora, comfy.trigger])
+
+      const runStory = useCallback(async () => {
+        if (storyRunning) return
+        const lines = story.text.split('\n').map(line => line.trim()).filter(line => line !== '')
+        if (lines.length === 0) return
+        const scenes = lines.map((line, index) => ({
+          index,
+          prompt: line,
+          status: 'idle',
+          filename: '',
+          subfolder: '',
+          type: 'output',
+          seed: null,
+        }))
+        setStory(previous => ({ ...previous, scenes }))
+        setStoryRunning(true)
+        setStoryProgress(0)
+        for (let index = 0; index < scenes.length; index += 1) {
+          scenes[index] = await sampleScene(scenes[index], index)
+          setStory(previous => ({ ...previous, scenes: [...scenes] }))
+          setStoryProgress(index + 1)
+        }
+        setStoryRunning(false)
+      }, [story.text, storyRunning, sampleScene])
+
+      const regenerateScene = useCallback(async (index) => {
+        if (storyRunning) return
+        const scene = story.scenes[index]
+        if (scene === undefined) return
+        setStoryRunning(true)
+        const next = await sampleScene(scene, index)
+        setStory(previous => ({
+          ...previous,
+          scenes: previous.scenes.map((item, at) => (at === index ? next : item)),
+        }))
+        setStoryRunning(false)
+      }, [story.scenes, storyRunning, sampleScene])
+
       const resetFilters = useCallback(() => {
         setPreferences(previous => ({ ...previous, query: '', rating: 'all' }))
       }, [])
@@ -1469,6 +1751,7 @@ window.__ModuleLoader__.load({
           tabButton('board', t('tabBoard'), BoardGlyph),
           tabButton('outputs', t('tabOutputs'), ImageGlyph),
           tabButton('dataset', t('tabDataset'), LayersGlyph),
+          tabButton('story', t('tabStory'), BookGlyph),
           tabButton('ideas', t('tabIdeas'), SparkGlyph),
           tabButton('favorites', t('tabFavorites'), StarGlyph)),
         h('span', { className: 'aw-spacer' }),
@@ -2108,6 +2391,11 @@ window.__ModuleLoader__.load({
                 value: pickedImage.caption === '' ? t('noCaption') : pickedImage.caption,
                 'aria-label': t('captionLabel'),
               })),
+            h('div', { className: 'aw-field' },
+              h('div', { className: 'aw-fieldHead' },
+                h('span', { className: 'aw-label' }, t('zhGloss'))),
+              h('p', { className: 'aw-text aw-zhText' },
+                pickedImage.caption === '' ? t('noCaption') : translatePrompt(pickedImage.caption))),
             h('div', { className: 'aw-panelActions' },
               h('button', {
                 type: 'button',
@@ -2136,15 +2424,89 @@ window.__ModuleLoader__.load({
         h('div', { className: 'aw-gridWrap' }, datasetGrid),
         datasetPanel)
 
+      const sceneCard = (scene, index) => h('div', { key: index, className: 'aw-scene' },
+        h('div', { className: 'aw-sceneHead' },
+          h('span', { className: 'aw-sceneNo' }, `#${String(index + 1)}`),
+          h('span', { className: 'aw-spacer' }),
+          h('span', { className: 'aw-count' }, scene.status === 'done'
+            ? (scene.seed === null ? t('generatedImage') : `seed ${String(scene.seed)}`)
+            : scene.status === 'error' ? t('sceneFailed') : t('sceneEmpty'))),
+        scene.filename !== ''
+          ? h('button', {
+            type: 'button',
+            className: 'aw-sceneImage',
+            onClick: () => { setStoryZoom(outputImageUrl(scene)) },
+          }, h('img', { src: outputImageUrl(scene), alt: scene.prompt, loading: 'lazy' }))
+          : h('div', { className: 'aw-sceneImage aw-sceneEmpty' },
+            scene.status === 'error' ? (scene.error ?? t('sceneFailed')) : t('sceneEmpty')),
+        h('p', { className: 'aw-scenePrompt' }, scene.prompt),
+        h('p', { className: 'aw-sceneZh' }, translatePrompt(scene.prompt)),
+        h('div', { className: 'aw-sceneActions' },
+          h('button', {
+            type: 'button',
+            className: 'aw-button',
+            disabled: storyRunning,
+            onClick: () => { regenerateScene(index) },
+          }, t('sceneAgain'))))
+
+      const storySide = h('div', { className: 'aw-side aw-storySide' },
+        h('div', { className: 'aw-sideHead' },
+          h('h2', { className: 'aw-sideTitle' }, t('tabStory'))),
+        h('div', { className: 'aw-storyForm' },
+          h('input', {
+            className: 'aw-input',
+            type: 'text',
+            value: story.title,
+            placeholder: t('storyTitle'),
+            'aria-label': t('storyTitle'),
+            onChange: (event) => {
+              const value = event.target.value
+              setStory(previous => ({ ...previous, title: value }))
+            },
+          }),
+          h('textarea', {
+            className: 'aw-text aw-storyText',
+            value: story.text,
+            placeholder: t('storyHint'),
+            'aria-label': t('storyScript'),
+            onChange: (event) => {
+              const value = event.target.value
+              setStory(previous => ({ ...previous, text: value }))
+            },
+          }),
+          h('div', { className: 'aw-storyActions' },
+            h('button', {
+              type: 'button',
+              className: 'aw-button aw-buttonPrimary',
+              disabled: storyRunning || story.text.trim() === '',
+              onClick: runStory,
+            }, storyRunning
+              ? t('storyGenerating', { done: storyProgress, total: story.scenes.length })
+              : t('storyGenerate')),
+            h('span', { className: 'aw-count' }, t('imageCount', { count: story.scenes.length })))))
+
+      const storyGrid = h('div', { className: 'aw-gridWrap' },
+        h('div', { className: 'aw-sideHead' },
+          h('h2', { className: 'aw-sideTitle' }, t('storyBoard')),
+          h('span', { className: 'aw-spacer' }),
+          story.title === '' ? null : h('span', { className: 'aw-count' }, story.title)),
+        storyRunning ? h(LoadingBar, { label: t('storyGenerating', { done: storyProgress, total: story.scenes.length }) }) : null,
+        story.scenes.length === 0
+          ? h('div', { className: 'aw-empty' }, t('storyEmpty'))
+          : h('div', { className: 'aw-storyGrid' }, story.scenes.map(sceneCard)))
+
+      const storyView = h('div', { className: 'aw-main' }, storySide, storyGrid)
       const body = tab === 'board'
         ? h('div', { className: 'aw-main' }, side, canvas, panel)
         : tab === 'outputs'
           ? outputsView
           : tab === 'dataset'
             ? datasetView
-            : tab === 'ideas'
-              ? ideas
-              : grid
+            : tab === 'story'
+              ? storyView
+              : tab === 'ideas'
+                ? ideas
+                : grid
 
       const activeSource = sources.find(source => source.id === preferences.source) ?? null
       const recordsLoading = records.status === 'loading'
@@ -2267,6 +2629,21 @@ window.__ModuleLoader__.load({
           onClick: () => { runCompare(compare.item) },
         }, t('compareAgain'))))
 
+      const storyOverlay = storyZoom === null ? null : h('div', {
+        className: 'aw-lightbox',
+        role: 'dialog',
+        'aria-modal': 'true',
+        onClick: () => { setStoryZoom(null) },
+      },
+      h('img', { src: storyZoom, alt: '' }),
+      h('button', {
+        type: 'button',
+        className: 'aw-lightboxClose',
+        'aria-label': t('closeImage'),
+        title: t('closeImage'),
+        onClick: (event) => { event.stopPropagation(); setStoryZoom(null) },
+      }, h(CloseGlyph, { size: 18 })))
+
       return h('section', { className: 'aw-page', 'aria-label': t('title') },
         top,
         toolbar,
@@ -2275,7 +2652,8 @@ window.__ModuleLoader__.load({
         overlay,
         outputOverlay,
         viewerOverlay,
-        compareOverlay)
+        compareOverlay,
+        storyOverlay)
     }
 
     /** The sidebar row's gallery glyph, drawn at the size the sidebar asks for. */
