@@ -64,6 +64,8 @@ window.__ModuleLoader__.load({
 .aw-resultItem{position:relative;flex:none}
 .aw-resultDelete{position:absolute;top:-5px;right:-5px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;border-radius:50%;background:rgba(20,22,28,.92);color:#fff;cursor:pointer;opacity:0;transition:opacity .12s ease;box-shadow:0 0 0 1px rgba(255,255,255,.28)}
 .aw-resultItem:hover .aw-resultDelete,.aw-resultDelete:focus-visible{opacity:1}
+.aw-outputDelete{top:6px;right:38px;opacity:0}
+.aw-tile:hover .aw-outputDelete,.aw-outputDelete:focus-visible{opacity:1}
 .aw-viewerNav{position:absolute;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;cursor:pointer}
 .aw-viewerNav:hover{background:rgba(255,255,255,.3)}
 .aw-viewerNav[data-side="left"]{left:18px}
@@ -83,6 +85,8 @@ window.__ModuleLoader__.load({
 .aw-compareBody figcaption{color:rgba(255,255,255,.72);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .aw-comparePane{display:flex;align-items:center;justify-content:center;width:100%;flex:1;min-height:160px}
 .aw-compareFoot{flex:none;display:flex;align-items:center;gap:12px;color:rgba(255,255,255,.75);font-size:12px}
+.aw-check{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
+.aw-check input{accent-color:#4d6bfe}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -279,6 +283,15 @@ window.__ModuleLoader__.load({
       generatedImage: 'Generated',
       compareStart: 'Sample and compare',
       compareAgain: 'Sample again',
+      countLabel: 'Batch',
+      seedLock: 'Lock',
+      seedRandom: 'random',
+      outputSearchPlaceholder: 'Search prompt, file or record',
+      sortLabel: 'Sort',
+      sortNew: 'Newest first',
+      sortOld: 'Oldest first',
+      allLoras: 'All LoRAs',
+      download: 'Download',
     }
     const ZH = {
       panel: 'Annerose 工作台',
@@ -376,6 +389,15 @@ window.__ModuleLoader__.load({
       generatedImage: '生成图',
       compareStart: '生成并对比',
       compareAgain: '再来一张',
+      countLabel: '数量',
+      seedLock: '锁定',
+      seedRandom: '随机',
+      outputSearchPlaceholder: '搜索 prompt、文件名或记录',
+      sortLabel: '排序',
+      sortNew: '最新在前',
+      sortOld: '最早在前',
+      allLoras: '全部 LoRA',
+      download: '下载',
     }
 
     /** Defaults used when nothing valid is stored. */
@@ -390,6 +412,10 @@ window.__ModuleLoader__.load({
       trigger: null,
       edited: {},
       source: 'table',
+      count: 1,
+      seedLock: false,
+      seed: '',
+      outputFavorites: [],
     }
 
     /**
@@ -412,6 +438,12 @@ window.__ModuleLoader__.load({
         source: typeof value.source === 'string' && (value.source === 'table' || value.source.startsWith('dataset:'))
           ? value.source
           : 'table',
+        count: [1, 2, 3, 4].includes(value.count) ? value.count : 1,
+        seedLock: value.seedLock === true,
+        seed: typeof value.seed === 'string' ? value.seed : (Number.isFinite(value.seed) ? String(value.seed) : ''),
+        outputFavorites: Array.isArray(value.outputFavorites)
+          ? value.outputFavorites.filter(key => typeof key === 'string')
+          : [],
       }
     }
 
@@ -683,6 +715,7 @@ window.__ModuleLoader__.load({
     /** The right-hand prompt panel for the selected record. */
     function PromptPanel({
       item, favorite, copied, run, comfy, lora, strength, trigger, draft,
+      count, seed, seedLock, onCount, onSeed, onSeedLock,
       results, activeFile, onPickFile, onDeleteResult,
       onCopy, onToggleFavorite, onSearchTag, onGenerate, onLora, onStrength, onTrigger,
       onEditPrompt, onEditNegative, onResetEdit, t,
@@ -799,6 +832,39 @@ window.__ModuleLoader__.load({
               'aria-label': t('strengthLabel'),
               onChange: (event) => { onStrength(Number(event.target.value)) },
             }))),
+        h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' },
+            h('span', { className: 'aw-label' }, t('countLabel')),
+            h('span', { className: 'aw-spacer' }),
+            h('span', { className: 'aw-rangeValue' }, String(count))),
+          h('div', { className: 'aw-chips' }, [1, 2, 3, 4].map(value => h('button', {
+            key: value,
+            type: 'button',
+            className: 'aw-chip',
+            'aria-pressed': count === value ? 'true' : 'false',
+            onClick: () => { onCount(value) },
+          }, String(value)))),
+          h('div', { className: 'aw-fieldHead', style: { marginTop: '10px' } },
+            h('span', { className: 'aw-label' }, t('seedLabel')),
+            h('span', { className: 'aw-spacer' })),
+          h('div', { className: 'aw-range' },
+            h('input', {
+              className: 'aw-input',
+              type: 'number',
+              min: 0,
+              step: 1,
+              value: seed,
+              placeholder: t('seedRandom'),
+              'aria-label': t('seedLabel'),
+              onChange: (event) => { onSeed(event.target.value) },
+            }),
+            h('label', { className: 'aw-check' },
+              h('input', {
+                type: 'checkbox',
+                checked: seedLock,
+                onChange: (event) => { onSeedLock(event.target.checked) },
+              }),
+              h('span', null, t('seedLock'))))),
         h('div', { className: 'aw-panelActions' },
           h('button', {
             type: 'button',
@@ -884,6 +950,10 @@ window.__ModuleLoader__.load({
       const [picked, setPicked] = useState(null)
       const [outputZoom, setOutputZoom] = useState(false)
       const [outputOnlyCurrent, setOutputOnlyCurrent] = useState(false)
+      const [outputQuery, setOutputQuery] = useState('')
+      const [outputSort, setOutputSort] = useState('new')
+      const [outputLora, setOutputLora] = useState('')
+      const [outputFavoritesOnly, setOutputFavoritesOnly] = useState(false)
       const [dataset, setDataset] = useState({ status: 'idle', folders: [], root: '' })
       const [version, setVersion] = useState({ id: '', status: 'idle', items: [], error: '' })
       const [pickedImage, setPickedImage] = useState(null)
@@ -1175,21 +1245,25 @@ window.__ModuleLoader__.load({
         const edit = preferences.edited[item.id] ?? {}
         const prompt = typeof edit.prompt === 'string' ? edit.prompt : item.prompt
         const negative = typeof edit.negative === 'string' ? edit.negative : item.negative
+        const request = {
+          id: item.id,
+          prompt,
+          negative,
+          width: item.width,
+          height: item.height,
+          lora: preferences.lora,
+          strength: preferences.strength,
+          trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
+          count: preferences.count,
+        }
+        const lockedSeed = Number(preferences.seed)
+        if (preferences.seedLock && Number.isFinite(lockedSeed)) request.seed = lockedSeed
         setRun(previous => ({ ...previous, status: 'running', error: '' }))
         fetch(`${ROUTE}/generate`, {
           method: 'POST',
           cache: 'no-store',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify({
-            id: item.id,
-            prompt,
-            negative,
-            width: item.width,
-            height: item.height,
-            lora: preferences.lora,
-            strength: preferences.strength,
-            trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
-          }),
+          body: JSON.stringify(request),
         }).then(async (response) => {
           const payload = await response.json().catch(() => ({}))
           if (!response.ok || typeof payload?.error === 'string') {
@@ -1222,7 +1296,7 @@ window.__ModuleLoader__.load({
             error: error instanceof Error ? error.message : String(error),
           }))
         })
-      }, [selected, run.status, preferences.edited, preferences.lora, preferences.strength, preferences.trigger, comfy.trigger, comfy.lora, loadOutputs])
+      }, [selected, run.status, preferences.edited, preferences.lora, preferences.strength, preferences.trigger, preferences.count, preferences.seed, preferences.seedLock, comfy.trigger, comfy.lora, loadOutputs])
 
       const searchTag = useCallback((tag) => {
         setPreferences(previous => ({ ...previous, query: tag, tab: 'board' }))
@@ -1609,6 +1683,12 @@ window.__ModuleLoader__.load({
           lora: preferences.lora,
           strength: preferences.strength,
           trigger: preferences.trigger,
+          count: preferences.count,
+          seed: preferences.seed,
+          seedLock: preferences.seedLock,
+          onCount: (value) => { setPreferences(previous => ({ ...previous, count: value })) },
+          onSeed: (value) => { setPreferences(previous => ({ ...previous, seed: value })) },
+          onSeedLock: (value) => { setPreferences(previous => ({ ...previous, seedLock: value })) },
           draft: preferences.edited[selected.id] ?? {},
           results: panelResults,
           activeFile: viewingFile,
@@ -1679,9 +1759,62 @@ window.__ModuleLoader__.load({
         type: 'output',
         at: item.mtime,
       })
-      const visibleOutputs = outputOnlyCurrent && selected !== null
-        ? outputs.items.filter(item => item.recordId === selected.id)
-        : outputs.items
+      const outputKeyOf = item => `${item.dir}/${item.subfolder}/${item.filename}`
+      const outputFavorites = useMemo(() => new Set(preferences.outputFavorites), [preferences.outputFavorites])
+      const outputLoras = useMemo(() => [...new Set(outputs.items
+        .map(item => item.lora)
+        .filter(value => typeof value === 'string' && value !== ''))].sort(), [outputs.items])
+      const outputTerms = useMemo(
+        () => outputQuery.trim().toLowerCase().split(/\s+/u).filter(term => term !== ''),
+        [outputQuery],
+      )
+      const visibleOutputs = useMemo(() => outputs.items.filter((item) => {
+        if (outputOnlyCurrent && selected !== null && item.recordId !== selected.id) return false
+        if (outputLora !== '' && item.lora !== outputLora) return false
+        if (outputFavoritesOnly && !outputFavorites.has(outputKeyOf(item))) return false
+        if (outputTerms.length > 0) {
+          const haystack = `${item.filename}\n${typeof item.prompt === 'string' ? item.prompt : ''}\n${item.recordId ?? ''}`.toLowerCase()
+          if (!outputTerms.every(term => haystack.includes(term))) return false
+        }
+        return true
+      }).sort((left, right) => (outputSort === 'old'
+        ? left.mtime.localeCompare(right.mtime)
+        : right.mtime.localeCompare(left.mtime))), [
+        outputs.items, outputOnlyCurrent, selected, outputLora, outputFavoritesOnly,
+        outputFavorites, outputTerms, outputSort,
+      ])
+
+      const toggleOutputFavorite = useCallback((key) => {
+        setPreferences((previous) => {
+          const has = previous.outputFavorites.includes(key)
+          return {
+            ...previous,
+            outputFavorites: has
+              ? previous.outputFavorites.filter(entry => entry !== key)
+              : [...previous.outputFavorites, key],
+          }
+        })
+      }, [])
+
+      const deleteOutput = useCallback((item) => {
+        if (item.generationId === undefined) return
+        let confirmed = true
+        try {
+          confirmed = window.confirm(t('deleteRecordConfirm'))
+        } catch {
+          confirmed = true
+        }
+        if (!confirmed) return
+        fetch(`${ROUTE}/history-delete`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: item.generationId }),
+        }).then(async (response) => {
+          if (!response.ok) throw new Error(String(response.status))
+          loadOutputs()
+          setHistoryTick(value => value + 1)
+        }).catch(() => {})
+      }, [t, loadOutputs])
 
       const outputGrid = outputs.status === 'loading'
         ? h(LoadingBar, { label: t('loadingRecords', { label: t('tabOutputs') }) })
@@ -1706,6 +1839,22 @@ window.__ModuleLoader__.load({
                   loading: 'lazy',
                   decoding: 'async',
                 })),
+                h('button', {
+                  type: 'button',
+                  className: 'aw-star',
+                  'data-on': outputFavorites.has(key) ? 'true' : 'false',
+                  'aria-pressed': outputFavorites.has(key) ? 'true' : 'false',
+                  'aria-label': outputFavorites.has(key) ? t('favoriteRemove') : t('favoriteAdd'),
+                  title: outputFavorites.has(key) ? t('favoriteRemove') : t('favoriteAdd'),
+                  onClick: (event) => { event.stopPropagation(); toggleOutputFavorite(key) },
+                }, h(StarGlyph, { size: 14, filled: outputFavorites.has(key) })),
+                item.generationId !== undefined && h('button', {
+                  type: 'button',
+                  className: 'aw-resultDelete aw-outputDelete',
+                  title: t('deleteRecord'),
+                  'aria-label': t('deleteRecord'),
+                  onClick: (event) => { event.stopPropagation(); deleteOutput(item) },
+                }, h(CloseGlyph, { size: 10 })),
                 h('div', { className: 'aw-tileId' },
                   h('span', null, item.recordId === '' ? item.filename : item.recordId)))
             }))
@@ -1730,6 +1879,13 @@ window.__ModuleLoader__.load({
               h('div', { className: 'aw-meta' },
                 h('span', null, picked.item.recordId === '' ? picked.item.filename : picked.item.recordId),
                 h('span', null, picked.item.mtime.slice(0, 16).replace('T', ' '))),
+              h('div', { className: 'aw-panelActions', style: { marginTop: '4px' } },
+                h('a', {
+                  className: 'aw-button',
+                  href: outputUrl(picked.item),
+                  download: picked.item.filename,
+                  title: t('download'),
+                }, t('download'))),
               outputMeta === null
                 ? h('p', { className: 'aw-textEmpty' }, t('noMeta'))
                 : h(React.Fragment, null,
@@ -1783,6 +1939,46 @@ window.__ModuleLoader__.load({
               'aria-pressed': outputOnlyCurrent ? 'true' : 'false',
               onClick: () => { setOutputOnlyCurrent(value => !value) },
             }, t('outputOnlyCurrent'))),
+          h('div', { className: 'aw-toolbar' },
+            h('div', { className: 'aw-search' },
+              h(SearchGlyph, { size: 14 }),
+              h('input', {
+                type: 'search',
+                value: outputQuery,
+                placeholder: t('outputSearchPlaceholder'),
+                'aria-label': t('outputSearchPlaceholder'),
+                onChange: (event) => { setOutputQuery(event.target.value) },
+              }),
+              outputQuery !== '' && h('button', {
+                type: 'button',
+                className: 'aw-clear',
+                'aria-label': t('clearSearch'),
+                title: t('clearSearch'),
+                onClick: () => { setOutputQuery('') },
+              }, h(CloseGlyph, { size: 12 }))),
+            outputLoras.length > 0 && h('select', {
+              className: 'aw-select aw-sourceSelect',
+              value: outputLora,
+              'aria-label': t('loraLabel'),
+              onChange: (event) => { setOutputLora(event.target.value) },
+            },
+            h('option', { value: '' }, t('allLoras')),
+            outputLoras.map(name => h('option', { key: name, value: name }, name))),
+            h('select', {
+              className: 'aw-select aw-sourceSelect',
+              value: outputSort,
+              'aria-label': t('sortLabel'),
+              onChange: (event) => { setOutputSort(event.target.value) },
+            },
+            h('option', { value: 'new' }, t('sortNew')),
+            h('option', { value: 'old' }, t('sortOld'))),
+            h('button', {
+              type: 'button',
+              className: 'aw-chip',
+              'aria-pressed': outputFavoritesOnly ? 'true' : 'false',
+              onClick: () => { setOutputFavoritesOnly(value => !value) },
+            }, h(StarGlyph, { size: 13, filled: outputFavoritesOnly }),
+            h('span', null, `${t('favoritesOnly')} ${String(outputFavorites.size)}`))),
           outputGrid),
         outputPanel)
 

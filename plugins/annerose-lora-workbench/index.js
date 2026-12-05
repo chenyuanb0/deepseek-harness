@@ -315,6 +315,9 @@ function buildWorkflow(config, input) {
   const seed = Number.isFinite(input.seed)
     ? Math.trunc(input.seed)
     : Math.floor(Math.random() * 2147483647)
+  const count = Number.isFinite(input.count) ? Math.min(4, Math.max(1, Math.trunc(input.count))) : 1
+  const steps = Number.isFinite(input.steps) ? Math.min(60, Math.max(4, Math.trunc(input.steps))) : config.steps
+  const cfg = Number.isFinite(input.cfg) ? Math.min(20, Math.max(1, input.cfg)) : config.cfg
   const lora = typeof input.lora === 'string' && input.lora !== '' ? input.lora : config.lora
   const strength = Number.isFinite(input.strength) && input.strength > 0 && input.strength <= 2
     ? input.strength
@@ -362,15 +365,15 @@ function buildWorkflow(config, input) {
       5: {
         class_type: 'EmptyLatentImage',
         _meta: { title: 'latent' },
-        inputs: { width: frame.width, height: frame.height, batch_size: 1 },
+        inputs: { width: frame.width, height: frame.height, batch_size: count },
       },
       3: {
         class_type: 'KSampler',
         _meta: { title: 'sampler' },
         inputs: {
           seed,
-          steps: config.steps,
-          cfg: config.cfg,
+          steps,
+          cfg,
           sampler_name: config.sampler,
           scheduler: config.scheduler,
           denoise: 1,
@@ -498,8 +501,8 @@ async function runGeneration(input) {
         strength: graph['20'].inputs.strength_model,
         trigger: typeof input.trigger === 'string' ? input.trigger : null,
         seed,
-        steps: config.steps,
-        cfg: config.cfg,
+        steps: graph['3'].inputs.steps,
+        cfg: graph['3'].inputs.cfg,
         sampler: config.sampler,
         scheduler: config.scheduler,
         width: graph['5'].inputs.width,
@@ -756,6 +759,22 @@ async function walkOutputs(root, prefix, out, depth) {
  */
 async function respondOutputs() {
   const config = await readConfig()
+  const history = await ensureStore()
+  const metaByFile = new Map()
+  if (history !== null) {
+    for (const record of history.list(null, 2000)) {
+      for (const image of record.images) {
+        metaByFile.set(`${image.dir}/${image.subfolder}/${image.filename}`, {
+          generationId: record.id,
+          lora: record.lora,
+          strength: record.strength,
+          seed: record.seed,
+          prompt: record.prompt,
+          recordKey: record.recordKey,
+        })
+      }
+    }
+  }
   const items = []
   for (const root of config.outputDirs) {
     const found = []
@@ -768,6 +787,7 @@ async function respondOutputs() {
         mtime: new Date(entry.mtimeMs).toISOString(),
         bytes: entry.bytes,
         recordId: (/^([^/]+?)_\d+_/u.exec(entry.filename) ?? [])[1] ?? '',
+        ...(metaByFile.get(`${basename(root)}/${entry.subfolder}/${entry.filename}`) ?? {}),
       })
     }
   }
