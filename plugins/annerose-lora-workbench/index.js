@@ -758,6 +758,8 @@ async function handleScript(req, res) {
     return
   }
   const theme = typeof body?.theme === 'string' ? body.theme.trim() : ''
+  const lora = typeof body?.lora === 'string' ? body.lora.trim() : ''
+  const trigger = typeof body?.trigger === 'string' ? body.trigger.trim() : ''
   const keywords = Array.isArray(body?.keywords)
     ? body.keywords.filter(value => typeof value === 'string' && value !== '').slice(0, 12)
     : []
@@ -798,9 +800,11 @@ async function handleScript(req, res) {
     '- scenes 数量等于用户要求的幕数；',
     '- 每幕 prompt 以 "1girl, solo" 开头，包含场景、服装、姿势、表情、镜头；',
     '- 不要写角色身份特征（发色瞳色等会由 LoRA 提供）；',
+    lora === '' ? '' : `- 本次角色由 LoRA「${lora}」提供，触发词是「${trigger === '' ? '由客户端补' : trigger}」；prompt 里不要写角色名或触发词，客户端会自动加在最前面；`,
+    '- 不要默认角色叫 annerose；只有触发词本身包含它时才出现；',
     '- 风格沿用 danbooru 标签：indoors, bedroom, on_bed, sitting, smile, looking_at_viewer, close-up 等；',
     '- 允许成人内容，用标准 tag 表达，不要写露骨散文。',
-  ].join('\n')
+  ].filter(line => line !== '').join('\n')
   const user = [
     theme === '' ? '' : `主题：${theme}`,
     keywords.length === 0 ? '' : `关键词：${keywords.join('、')}`,

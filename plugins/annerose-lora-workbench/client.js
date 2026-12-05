@@ -150,6 +150,27 @@ window.__ModuleLoader__.load({
       '特写', '全身', '俯视', '背影',
     ]
 
+    /** Strip training suffixes from a LoRA file name to suggest its trigger. */
+    function baseLoraName(lora) {
+      const cleaned = String(lora).replace(/\.safetensors$/iu, '')
+      const parts = cleaned.split('_').filter(part => part !== ''
+        && !/^(v\d+|e\d+|final|face\d*|clean|crops?|step\d+|s\d+|\d+)$/iu.test(part))
+      return parts.length > 0 ? parts.join('_') : cleaned
+    }
+
+    /**
+     * The trigger a LoRA most likely uses: the configured trigger when the
+     * chosen LoRA belongs to the configured family, else its base name.
+     */
+    function triggerForLora(lora, configuredLora, configuredTrigger) {
+      if (lora === configuredLora) return configuredTrigger === '' ? baseLoraName(lora) : configuredTrigger
+      const base = baseLoraName(lora)
+      if (configuredLora !== '' && baseLoraName(configuredLora) === base) {
+        return configuredTrigger === '' ? base : configuredTrigger
+      }
+      return base
+    }
+
     /**
      * Turn one script line into prompt tags.
      *
@@ -1766,23 +1787,43 @@ window.__ModuleLoader__.load({
         ? (preferences.lora === '' ? comfy.lora : preferences.lora)
         : story.lora
       const storyStrength = typeof story.strength === 'number' ? story.strength : preferences.strength
-      const storyTrigger = story.trigger === null || story.trigger === undefined
-        ? (preferences.trigger === null ? comfy.trigger : preferences.trigger)
-        : story.trigger
       const currentStoryLora = comfy.loras.includes(storyLora)
         ? storyLora
         : (comfy.loras.includes(comfy.lora) ? comfy.lora : (comfy.loras[0] ?? storyLora))
+      const storyTrigger = story.trigger === null || story.trigger === undefined
+        ? triggerForLora(currentStoryLora, comfy.lora, comfy.trigger)
+        : story.trigger
 
       /** One prompt from one script line, with trigger and shared prefix. */
-      const buildScenePrompt = useCallback((line) => {
-        const derived = sceneToPrompt(line)
+      /** Compose the final prompt: trigger, shared prefix, then the scene tags. */
+      const composePrompt = useCallback((tags) => {
+        const text = typeof tags === 'string' ? tags : ''
         const parts = []
         const trigger = typeof storyTrigger === 'string' ? storyTrigger.trim() : ''
-        if (trigger !== '' && !derived.toLowerCase().includes(trigger.toLowerCase())) parts.push(trigger)
+        if (trigger !== '' && !text.toLowerCase().includes(trigger.toLowerCase())) parts.push(trigger)
         if (story.prefix.trim() !== '') parts.push(story.prefix.trim())
-        if (derived !== '') parts.push(derived)
+        if (text !== '') parts.push(text)
         return parts.join(', ')
       }, [storyTrigger, story.prefix])
+
+      const buildScenePrompt = useCallback((line) => {
+        return composePrompt(sceneToPrompt(line))
+      }, [composePrompt])
+
+      /** Rebuild scene prompts when the trigger or shared prefix changes. */
+      useEffect(() => {
+        setStory((previous) => {
+          let changed = false
+          const scenes = previous.scenes.map((scene) => {
+            if (typeof scene.tags !== 'string') return scene
+            const prompt = composePrompt(scene.tags)
+            if (prompt === scene.prompt) return scene
+            changed = true
+            return { ...scene, prompt }
+          })
+          return changed ? { ...previous, scenes } : previous
+        })
+      }, [composePrompt])
 
       /** Sample one storyboard line and return its scene patch. */
       const sampleScene = useCallback(async (scene, index, scriptId) => {
@@ -1837,6 +1878,7 @@ window.__ModuleLoader__.load({
           index,
           source: line,
           prompt: buildScenePrompt(line),
+          tags: sceneToPrompt(line),
           status: 'idle',
           filename: '',
           subfolder: '',
@@ -1861,6 +1903,7 @@ window.__ModuleLoader__.load({
           index,
           source: line,
           prompt: buildScenePrompt(line),
+          tags: sceneToPrompt(line),
           status: 'idle',
           filename: '',
           subfolder: '',
@@ -1900,6 +1943,8 @@ window.__ModuleLoader__.load({
               theme: story.theme,
               keywords: story.keywords,
               shots: story.shots,
+              lora: currentStoryLora,
+              trigger: storyTrigger,
             }),
           })
           const payload = await response.json().catch(() => ({}))
@@ -1909,7 +1954,8 @@ window.__ModuleLoader__.load({
           const scenes = Array.isArray(payload.scenes) ? payload.scenes.map((scene, index) => ({
             index,
             source: typeof scene.zh === 'string' ? scene.zh : '',
-            prompt: buildScenePrompt(scene.prompt),
+            prompt: composePrompt(scene.prompt),
+            tags: scene.prompt,
             status: 'idle',
             filename: '',
             subfolder: '',
@@ -1931,7 +1977,7 @@ window.__ModuleLoader__.load({
         } finally {
           setStoryBusy(false)
         }
-      }, [story.theme, story.keywords, story.shots, storyBusy, storyRunning, buildScenePrompt])
+      }, [story.theme, story.keywords, story.shots, storyBusy, storyRunning, composePrompt, currentStoryLora, storyTrigger, story])
 
       const regenerateScene = useCallback(async (index) => {
         if (storyRunning) return
@@ -2796,7 +2842,8 @@ window.__ModuleLoader__.load({
             'aria-label': t('loraLabel'),
             onChange: (event) => {
               const value = event.target.value
-              setStory(previous => ({ ...previous, lora: value }))
+              const trigger = triggerForLora(value, comfy.lora, comfy.trigger)
+              setStory(previous => ({ ...previous, lora: value, trigger }))
             },
           }, comfy.loras.map(name => h('option', { key: name, value: name }, name))) : null,
           h('div', { className: 'aw-range' },
