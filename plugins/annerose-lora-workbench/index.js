@@ -17,7 +17,7 @@
  *
  * @module @dsh-local/view-e175104a-dea8-4a4a-a4d5-f6887820fd36
  */
-import { open, readFile, readdir, stat, unlink } from 'node:fs/promises'
+import { open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -48,6 +48,7 @@ const DEFAULT_CONFIG = {
   prefix: 'annerose-workbench',
   datasetRoot: 'D:\\lora-work\\dataset',
   dbPath: 'D:\\lora-work\\workbench.db',
+  scriptsFile: 'D:\\lora-work\\scripts.json',
   llmProvider: 'deepseek-official',
   llmModel: 'deepseek-flash',
   outputDirs: [
@@ -155,6 +156,35 @@ function failure(status, message) {
  */
 async function respondItems(request, origin) {
   const source = new URL(request.url).searchParams.get('source') ?? 'table'
+  if (source.startsWith('script:')) {
+    const id = source.slice('script:'.length)
+    const scripts = await readScripts()
+    const script = scripts.find(item => item.id === id)
+    if (script === undefined) return failure(404, 'unknown script')
+    const scenes = Array.isArray(script.scenes) ? script.scenes : []
+    return jsonReply({
+      dataFile: 'script',
+      readAt: typeof script.updatedAt === 'string' ? script.updatedAt : new Date().toISOString(),
+      count: scenes.length,
+      source: { kind: 'script', id, label: typeof script.title === 'string' ? script.title : id },
+      items: scenes.map((scene, index) => ({
+        id: `script:${id}:${String(index)}`,
+        file: `#${String(index + 1)}`,
+        source: typeof scene?.source === 'string' ? scene.source : '',
+        rating: '',
+        tags: [],
+        prompt: typeof scene?.prompt === 'string' ? scene.prompt : '',
+        negative: typeof scene?.negative === 'string' ? scene.negative : '',
+        width: 832,
+        height: 1216,
+        imageUrl: typeof scene?.filename === 'string' && scene.filename !== ''
+          ? `${ROUTE}/output-image?dir=${encodeURIComponent(scene.dir ?? '')}`
+            + `&subfolder=${encodeURIComponent(scene.subfolder ?? '')}`
+            + `&filename=${encodeURIComponent(scene.filename)}`
+          : '',
+      })),
+    })
+  }
   if (source.startsWith('dataset:')) {
     const id = source.slice('dataset:'.length)
     const target = await datasetPath(id)
@@ -260,6 +290,24 @@ let storeInit
 let backfilled = false
 /** Host context, kept so the script handler can reach the model service. */
 let pluginCtx
+
+/** Read the storyboard scripts kept beside the workbench database. */
+async function readScripts() {
+  const config = await readConfig()
+  try {
+    const raw = await readFile(config.scriptsFile, 'utf8')
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter(item => item !== null && typeof item === 'object') : []
+  } catch {
+    return []
+  }
+}
+
+/** Write the storyboard script list. */
+async function writeScripts(list) {
+  const config = await readConfig()
+  await writeFile(config.scriptsFile, JSON.stringify(list, null, 2), 'utf8')
+}
 
 /**
  * Open the history database once per plugin lifetime.
@@ -566,6 +614,13 @@ async function runGeneration(input) {
         images: rows,
         durationMs: Date.now() - startedAt,
       })
+    }
+    if (images.length > 0 && typeof input.id === 'string') {
+      try {
+        await recordSceneImage(input.id, images[0], seed)
+      } catch {
+        // A storyboard write-back must never fail the generation itself.
+      }
     }
     return { status: 200, body: { ok: true, promptId, seed, images } }
   } catch (error) {
@@ -1187,7 +1242,91 @@ async function respondSources(origin) {
       })
     }
   }
+  for (const script of await readScripts()) {
+    sources.push({
+      id: `script:${String(script.id)}`,
+      kind: 'script',
+      label: `剧本 · ${typeof script.title === 'string' && script.title !== '' ? script.title : String(script.id)}`,
+      count: Array.isArray(script.scenes) ? script.scenes.length : 0,
+    })
+  }
   return jsonReply({ sources })
+}
+
+/**
+ * Answer the storyboard scripts kept on disk.
+ * @returns `{ scripts: [{ id, title, count, updatedAt }] }`.
+ */
+async function respondScripts() {
+  const scripts = await readScripts()
+  return jsonReply({
+    scripts: scripts.map(script => ({
+      id: String(script.id),
+      title: typeof script.title === 'string' ? script.title : '',
+      count: Array.isArray(script.scenes) ? script.scenes.length : 0,
+      updatedAt: typeof script.updatedAt === 'string' ? script.updatedAt : '',
+    })),
+  })
+}
+
+/**
+ * Raw handler for `POST /annerose-gallery/script-save`: upsert one storyboard.
+ * @param req - the POST carrying `{ script }`.
+ * @param res - the response to write the JSON result on.
+ */
+async function handleScriptSave(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const script = body?.script
+  if (script === null || typeof script !== 'object' || typeof script.id !== 'string' || script.id === '') {
+    writeJson(res, 400, { error: 'missing script id' })
+    return
+  }
+  const scripts = await readScripts()
+  const next = scripts.filter(item => item.id !== script.id)
+  next.push({ ...script, updatedAt: new Date().toISOString() })
+  await writeScripts(next)
+  writeJson(res, 200, { ok: true, id: script.id })
+}
+
+/**
+ * Write a generated image back into the storyboard scene that asked for it.
+ * @param recordId - the `script:<id>:<index>` record key.
+ * @param image - the produced file.
+ * @param seed - the seed ComfyUI used.
+ */
+async function recordSceneImage(recordId, image, seed) {
+  const match = /^script:(.+):(\d+)$/u.exec(recordId)
+  if (match === null) return
+  const scripts = await readScripts()
+  const script = scripts.find(item => item.id === match[1])
+  const index = Number(match[2])
+  if (script === undefined || !Array.isArray(script.scenes) || script.scenes[index] === undefined) return
+  const raw = String(image.subfolder ?? '').replace(/\\/gu, '/')
+  const first = raw.split('/')[0]
+  const dir = first === 'annerose-workbench' || first === 'annerose' ? first : ''
+  script.scenes[index] = {
+    ...script.scenes[index],
+    filename: image.filename,
+    dir,
+    subfolder: dir === '' ? raw : raw.slice(dir.length + 1),
+    seed: Number.isFinite(seed) ? seed : null,
+    status: 'done',
+  }
+  script.updatedAt = new Date().toISOString()
+  await writeScripts(scripts)
 }
 
 /**
@@ -1324,6 +1463,7 @@ async function respond(request, origin) {
   const path = new URL(request.url).pathname
   if (path === `${ROUTE}/items`) return respondItems(request, origin)
   if (path === `${ROUTE}/sources`) return respondSources(origin)
+  if (path === `${ROUTE}/scripts`) return respondScripts()
   if (path === `${ROUTE}/image`) return respondImage(request, origin)
   if (path === `${ROUTE}/status`) return respondStatus()
   if (path === `${ROUTE}/outputs`) return respondOutputs()
@@ -1390,6 +1530,14 @@ export function apply(ctx) {
       handler: handleScript,
     }),
     'annerose-gallery: script handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/script-save`,
+      handler: handleScriptSave,
+    }),
+    'annerose-gallery: script save handler',
   )
   ctx.effect(
     () => ctx.webServer.register({ kind: 'prefix', path: ROUTE, resource }),

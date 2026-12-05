@@ -122,6 +122,12 @@ workbench panel stays 1–8 because one ComfyUI batch of that size already fills
 The script and its scenes are kept in this browser; every image is an ordinary
 history row.
 
+The storyboard is mirrored to the host at `D:\lora-work\scripts.json`, so each
+script also appears in the workbench **Source (数据源)** selector as
+`剧本 · <title>`. Picking it lists every shot as a record: browse the generated
+frames, edit a shot's prompt and regenerate it there, and the new image is
+written back into that scene's entry.
+
 ## History database
 
 Every run is recorded in SQLite at `D:\lora-work\workbench.db`

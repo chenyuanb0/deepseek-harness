@@ -268,6 +268,8 @@ window.__ModuleLoader__.load({
 .aw-sceneActions{display:flex;justify-content:flex-end}
 .aw-sceneSource{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);max-height:48px;overflow:auto;overflow-wrap:anywhere}
 .aw-scenePromptEdit{min-height:70px;max-height:130px;font-size:11px;line-height:1.55;padding:6px 7px}
+.aw-thumbEmpty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:8px;color:var(--dsw-alias-label-secondary);font-size:11px;text-align:center;overflow:hidden}
+.aw-rowEmpty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:var(--dsw-alias-label-secondary);font-size:10px;overflow:hidden}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -725,10 +727,11 @@ window.__ModuleLoader__.load({
     function readStory() {
       try {
         const raw = window.localStorage.getItem(STORY_KEY)
-        if (raw === null) return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
+        if (raw === null) return { id: '', title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
         const parsed = JSON.parse(raw)
-        if (parsed === null || typeof parsed !== 'object') return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
+        if (parsed === null || typeof parsed !== 'object') return { id: '', title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
         return {
+          id: typeof parsed.id === 'string' ? parsed.id : '',
           title: typeof parsed.title === 'string' ? parsed.title : '',
           prefix: typeof parsed.prefix === 'string' ? parsed.prefix : '',
           theme: typeof parsed.theme === 'string' ? parsed.theme : '',
@@ -741,7 +744,7 @@ window.__ModuleLoader__.load({
           trigger: typeof parsed.trigger === 'string' ? parsed.trigger : null,
         }
       } catch {
-        return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
+        return { id: '', title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
       }
     }
 
@@ -782,7 +785,7 @@ window.__ModuleLoader__.load({
 
     /** The browser URL of one record's image. */
     function imageUrl(item) {
-      if (typeof item.imageUrl === 'string' && item.imageUrl !== '') return item.imageUrl
+      if (typeof item.imageUrl === 'string') return item.imageUrl
       return `${ROUTE}/image?id=${encodeURIComponent(item.id)}`
     }
 
@@ -934,6 +937,7 @@ window.__ModuleLoader__.load({
 
     /** One thumbnail card in the gallery and favorites grids. */
     function Tile({ item, selected, favorite, onOpen, onToggleFavorite, t }) {
+      const src = imageUrl(item)
       return h('div', { className: 'aw-tile' },
         h('button', {
           type: 'button',
@@ -942,12 +946,14 @@ window.__ModuleLoader__.load({
           'aria-label': t('openRecord', { id: item.id }),
           title: item.file !== '' ? item.file : item.id,
           onClick: () => { onOpen(item.id) },
-        }, h('img', {
-          src: imageUrl(item),
-          alt: item.file !== '' ? item.file : item.id,
-          loading: 'lazy',
-          decoding: 'async',
-        })),
+        }, src === ''
+          ? h('span', { className: 'aw-thumbEmpty' }, item.file !== '' ? item.file : item.id)
+          : h('img', {
+            src,
+            alt: item.file !== '' ? item.file : item.id,
+            loading: 'lazy',
+            decoding: 'async',
+          })),
         h('button', {
           type: 'button',
           className: 'aw-star',
@@ -964,6 +970,7 @@ window.__ModuleLoader__.load({
 
     /** One row in the left record list. */
     function RecordRow({ item, selected, favorite, onOpen, t }) {
+      const src = imageUrl(item)
       return h('button', {
         type: 'button',
         className: 'aw-row',
@@ -971,12 +978,14 @@ window.__ModuleLoader__.load({
         'aria-label': t('openRecord', { id: item.id }),
         onClick: () => { onOpen(item.id) },
       },
-      h('span', { className: 'aw-rowImg' }, h('img', {
-        src: imageUrl(item),
-        alt: item.file !== '' ? item.file : item.id,
-        loading: 'lazy',
-        decoding: 'async',
-      })),
+      h('span', { className: 'aw-rowImg' }, src === ''
+        ? h('span', { className: 'aw-rowEmpty' }, item.file !== '' ? item.file : '')
+        : h('img', {
+          src,
+          alt: item.file !== '' ? item.file : item.id,
+          loading: 'lazy',
+          decoding: 'async',
+        })),
       h('span', { className: 'aw-rowBody' },
         h('span', { className: 'aw-rowId' }, item.id),
         h('span', { className: 'aw-rowMeta' },
@@ -1452,6 +1461,24 @@ window.__ModuleLoader__.load({
       useEffect(() => { writePreferences(preferences) }, [preferences])
       useEffect(() => { writeStory(story) }, [story])
 
+      /** Mirror the storyboard to the host so the workbench can list it. */
+      useEffect(() => {
+        if (story.id === '') return
+        const timer = setTimeout(() => {
+          fetch(`${ROUTE}/script-save`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ script: story }),
+          }).then(() => fetch(`${ROUTE}/sources`))
+            .then(response => response.json())
+            .then((payload) => {
+              if (Array.isArray(payload?.sources)) setSources(payload.sources)
+            })
+            .catch(() => {})
+        }, 700)
+        return () => clearTimeout(timer)
+      }, [story])
+
       useEffect(() => () => {
         if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
       }, [])
@@ -1607,6 +1634,7 @@ window.__ModuleLoader__.load({
           setShowResult(true)
           setHistoryTick(value => value + 1)
           loadOutputs()
+          if (preferences.source.startsWith('script:')) refresh()
         }).catch((error) => {
           setRun(previous => ({
             ...previous,
@@ -1614,7 +1642,7 @@ window.__ModuleLoader__.load({
             error: error instanceof Error ? error.message : String(error),
           }))
         })
-      }, [selected, run.status, preferences.edited, preferences.lora, preferences.strength, preferences.trigger, preferences.count, preferences.seed, preferences.seedLock, comfy.trigger, comfy.lora, loadOutputs])
+      }, [selected, run.status, preferences.edited, preferences.lora, preferences.strength, preferences.trigger, preferences.count, preferences.seed, preferences.seedLock, preferences.source, comfy.trigger, comfy.lora, loadOutputs, refresh])
 
       const searchTag = useCallback((tag) => {
         setPreferences(previous => ({ ...previous, query: tag, tab: 'board' }))
@@ -1708,14 +1736,14 @@ window.__ModuleLoader__.load({
       }, [storyTrigger, story.prefix])
 
       /** Sample one storyboard line and return its scene patch. */
-      const sampleScene = useCallback(async (scene, index) => {
+      const sampleScene = useCallback(async (scene, index, scriptId) => {
         try {
           const response = await fetch(`${ROUTE}/generate`, {
             method: 'POST',
             cache: 'no-store',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
             body: JSON.stringify({
-              id: `story-${Date.now()}-${String(index)}`,
+              id: scriptId === '' ? `story-${Date.now()}-${String(index)}` : `script:${scriptId}:${String(index)}`,
               prompt: scene.prompt,
               negative: '',
               width: 832,
@@ -1755,6 +1783,7 @@ window.__ModuleLoader__.load({
         if (storyRunning) return
         const lines = story.text.split('\n').map(line => line.trim()).filter(line => line !== '')
         if (lines.length === 0) return
+        const scriptId = story.id === '' ? `s${Date.now().toString(36)}` : story.id
         const scenes = lines.map((line, index) => ({
           index,
           source: line,
@@ -1765,16 +1794,16 @@ window.__ModuleLoader__.load({
           type: 'output',
           seed: null,
         }))
-        setStory(previous => ({ ...previous, scenes }))
+        setStory(previous => ({ ...previous, id: scriptId, scenes }))
         setStoryRunning(true)
         setStoryProgress(0)
         for (let index = 0; index < scenes.length; index += 1) {
-          scenes[index] = await sampleScene(scenes[index], index)
+          scenes[index] = await sampleScene(scenes[index], index, scriptId)
           setStory(previous => ({ ...previous, scenes: [...scenes] }))
           setStoryProgress(index + 1)
         }
         setStoryRunning(false)
-      }, [story.text, storyRunning, sampleScene, buildScenePrompt])
+      }, [story.text, story.id, storyRunning, sampleScene, buildScenePrompt])
 
       /** Re-derive the prompt list from the script without generating. */
       const parseStory = useCallback(() => {
@@ -1836,6 +1865,7 @@ window.__ModuleLoader__.load({
             .join('\n')
           setStory(previous => ({
             ...previous,
+            id: previous.id === '' ? `s${Date.now().toString(36)}` : previous.id,
             title: typeof payload.title === 'string' && payload.title !== '' ? payload.title : previous.title,
             text,
             scenes,
@@ -1851,14 +1881,16 @@ window.__ModuleLoader__.load({
         if (storyRunning) return
         const scene = story.scenes[index]
         if (scene === undefined) return
+        const scriptId = story.id === '' ? `s${Date.now().toString(36)}` : story.id
+        if (story.id === '') setStory(previous => ({ ...previous, id: scriptId }))
         setStoryRunning(true)
-        const next = await sampleScene(scene, index)
+        const next = await sampleScene(scene, index, scriptId)
         setStory(previous => ({
           ...previous,
           scenes: previous.scenes.map((item, at) => (at === index ? next : item)),
         }))
         setStoryRunning(false)
-      }, [story.scenes, storyRunning, sampleScene])
+      }, [story.scenes, story.id, storyRunning, sampleScene])
 
       const resetFilters = useCallback(() => {
         setPreferences(previous => ({ ...previous, query: '', rating: 'all' }))
@@ -2059,6 +2091,7 @@ window.__ModuleLoader__.load({
         : showResult && resultUrl !== null
           ? resultUrl
           : imageUrl(selected)
+      const stageEmpty = selected !== null && (stageUrl === null || stageUrl === '')
 
       const viewerResult = viewerIndex === null ? null : panelResults[viewerIndex] ?? null
       const viewerUrl = viewerResult === null ? null : outputImageUrl(viewerResult)
@@ -2102,8 +2135,9 @@ window.__ModuleLoader__.load({
       }, [viewerIndex, panelResults])
 
       const canvas = h('div', { className: 'aw-canvas' },
-        selected === null
-          ? h('div', { className: 'aw-hint' }, h(SparkGlyph, { size: 28 }), h('span', null, t('emptyBoard')))
+        selected === null || stageEmpty
+          ? h('div', { className: 'aw-hint' }, h(SparkGlyph, { size: 28 }),
+            h('span', null, selected === null ? t('emptyBoard') : t('sceneEmpty')))
           : h('button', {
             type: 'button',
             className: 'aw-stage',
