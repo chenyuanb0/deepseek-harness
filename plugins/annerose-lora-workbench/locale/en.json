@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Annerose LoRA workbench",
+    "description": "Browse the 229 prompt records in D:\\Comfy-Desktop\\comfy-batch\\annerose_prompts.json. Open the page from the \"Annerose workbench\" row in the left sidebar; its tabs are Gallery, Workbench, Ideas and Favorites. Workbench shows the record list on the left, the image on the canvas, and the prompt panel on the right; Gallery is a full-width grid; Ideas counts the table's tags; Favorites keeps the starred records. Search prompts and tags together, filter by rating, and copy the prompt in one press. Favorites, filters and the open tab are stored in this browser; the page re-reads the JSON whenever it opens. Images are served read-only from the source paths written in the records; the plugin writes no files and reads nothing else.",
+    "detail": "docs/DETAIL.md"
+  }
+}

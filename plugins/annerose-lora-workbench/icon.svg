@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="annerose-gallery-photo" x1="8" y1="10" x2="30" y2="28" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67C7FE" />
+      <stop offset="1" stop-color="#3F77D8" />
+    </linearGradient>
+  </defs>
+  <rect x="4.75" y="8.4" width="26.5" height="20.1" rx="4.4" stroke="url(#annerose-gallery-photo)" stroke-width="2" />
+  <circle cx="12.6" cy="14.6" r="2.3" fill="url(#annerose-gallery-photo)" />
+  <path d="M6.9 26.6l7.1-7.6 5.4 5.7 4.1-4.1 5.5 6z" fill="url(#annerose-gallery-photo)" />
+  <path d="M28 2.8l1.3 2.64 2.91.42-2.1 2.05.49 2.9L28 9.44l-2.6 1.37.49-2.9-2.1-2.05 2.91-.42z" fill="#F4B64A" />
+</svg>

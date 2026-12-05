@@ -1,0 +1,1789 @@
+/**
+ * Browser half of the Annerose LoRA workbench.
+ *
+ * The page follows the image workbench's layout: a tab row (gallery, board,
+ * ideas, favorites), a left record list, a large canvas in the middle, and a
+ * prompt panel on the right. Records come from this package's Host half
+ * (`/annerose-gallery/items`); each record's image bytes from
+ * `/annerose-gallery/image?id=…`, because the browser cannot open `file:` URLs.
+ * Favorites, filters and the open tab live in this browser's `localStorage`;
+ * the table itself is re-read on every open.
+ */
+window.__ModuleLoader__.load({
+  id: '@dsh-local/view-e175104a-dea8-4a4a-a4d5-f6887820fd36',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useCallback, useEffect, useMemo, useRef, useState } = React
+
+    /** Main-panel key and sidebar entry id. */
+    const PANEL_ID = 'annerose-gallery'
+    /** Host route prefix owned by this package. */
+    const ROUTE = '/annerose-gallery'
+    /** Client locale namespace. */
+    const NS = 'anneroseGallery'
+    /** Local record of this feature's favorites, filters and open tab. */
+    const STORAGE_KEY = 'annerose-workbench.preferences.v3'
+    /** Ratings the records carry, in the order the filter shows them. */
+    const RATING_VALUES = ['sensitive', 'questionable', 'explicit']
+    /** Tabs of the workbench, in display order. */
+    const TABS = ['gallery', 'board', 'outputs', 'dataset', 'ideas', 'favorites']
+
+    const STYLE_ID = 'annerose-workbench-styles'
+    const CSS = `
+.aw-page{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font-size:14px;line-height:1.6}
+.aw-top{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 20px 8px}
+.aw-tabs{display:flex;align-items:center;gap:2px}
+.aw-tab{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;cursor:pointer}
+.aw-tab:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.aw-tab[aria-selected="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.aw-spacer{flex:1 1 auto}
+.aw-count{color:var(--dsw-alias-label-secondary);font-size:12px;font-variant-numeric:tabular-nums}
+.aw-button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 10px;border:0.5px solid transparent;border-radius:var(--dsw-radius-md,10px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
+.aw-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.aw-button:disabled{opacity:.45;cursor:not-allowed}
+.aw-button[data-done="true"]{color:var(--dsw-alias-state-success-primary,var(--dsw-alias-label-primary))}
+.aw-buttonPrimary{height:34px;font-size:13px;color:#fff;background:#4d6bfe;box-shadow:none}
+.aw-buttonPrimary:hover:not(:disabled){background:#4259e6}
+.aw-buttonPrimary:disabled{background:#3a3f52;color:#9aa0b4}
+.aw-genStatus{display:flex;align-items:flex-start;gap:6px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.aw-genStatus[data-error="true"]{color:var(--dsw-alias-state-error-primary)}
+.aw-dotLive{flex:none;width:6px;height:6px;margin-top:6px;border-radius:50%;background:#39c07a}
+.aw-dotLive[data-off="true"]{background:#c05a5a}
+.aw-canvasTabs{position:absolute;top:12px;left:12px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--dsw-alias-bg-layer-2);box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
+.aw-canvasTab{height:26px;padding:0 9px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.aw-canvasTab:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.aw-canvasTab[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.aw-select{box-sizing:border-box;width:100%;height:30px;padding:0 8px;border:0;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;outline:none}
+.aw-input{box-sizing:border-box;width:100%;height:30px;padding:0 9px;border:0;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;outline:none}
+.aw-input::placeholder{color:var(--dsw-alias-label-secondary)}
+.aw-results{display:flex;gap:6px;overflow-x:auto;padding:6px 0 2px}
+.aw-resultThumb{flex:none;width:58px;height:58px;padding:0;border:0;border-radius:7px;overflow:hidden;background:var(--dsw-alias-bg-layer-2);cursor:pointer;outline:0}
+.aw-resultThumb img{display:block;width:100%;height:100%;object-fit:cover}
+.aw-resultThumb[aria-current="true"]{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary)}
+.aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
+.aw-dsGroup{margin-bottom:10px}
+.aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
+.aw-datasetImage{display:block;width:100%;max-height:42vh;object-fit:contain;border-radius:8px;background:var(--dsw-alias-bg-layer-2)}
+.aw-sideHead .aw-badge{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-range{display:flex;align-items:center;gap:8px;margin-top:6px}
+.aw-range input{flex:1;min-width:0;accent-color:#4d6bfe}
+.aw-rangeValue{flex:none;width:34px;text-align:right;color:var(--dsw-alias-label-secondary);font-size:11px;font-variant-numeric:tabular-nums}
+.aw-toolbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 20px 10px}
+.aw-search{box-sizing:border-box;display:flex;flex:1 1 260px;align-items:center;gap:8px;height:32px;max-width:420px;min-width:180px;padding:0 8px 0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);color:var(--dsw-alias-label-secondary)}
+.aw-search:focus-within{border-color:var(--dsw-alias-brand-primary)}
+.aw-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;outline:none}
+.aw-search input::placeholder{color:var(--dsw-alias-label-secondary)}
+.aw-clear{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.aw-clear:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.aw-chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.aw-chip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;white-space:nowrap;cursor:pointer}
+.aw-chip:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.aw-chip[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.aw-main{flex:1;display:flex;min-width:0;min-height:0;border-top:0.5px solid var(--dsw-alias-border-l1)}
+.aw-side{flex:none;display:flex;flex-direction:column;width:296px;min-height:0;border-right:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+.aw-sideHead{flex:none;display:flex;align-items:center;gap:8px;padding:12px 14px 8px}
+.aw-sideTitle{margin:0;font-size:13px;font-weight:500}
+.aw-badge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-variant-numeric:tabular-nums}
+.aw-seg{display:flex;gap:2px;padding:0 10px 8px}
+.aw-segBtn{flex:1;height:26px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.aw-segBtn[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.aw-rows{flex:1;min-height:0;overflow:auto;padding:2px 8px 16px;scrollbar-gutter:stable}
+.aw-row{box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;padding:5px 6px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
+.aw-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.aw-row[aria-current="true"]{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1px var(--dsw-alias-brand-primary)}
+.aw-rowImg{flex:none;width:48px;height:48px;border-radius:6px;overflow:hidden;background:var(--dsw-alias-bg-layer-2)}
+.aw-rowImg img{display:block;width:100%;height:100%;object-fit:cover}
+.aw-rowBody{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.aw-rowId{font-size:12px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-rowMeta{display:flex;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:15px}
+.aw-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-secondary)}
+.aw-dot[data-rating="sensitive"]{background:#e8b45a}
+.aw-dot[data-rating="questionable"]{background:#e59a5a}
+.aw-dot[data-rating="explicit"]{background:#e06a6a}
+.aw-canvas{flex:1;min-width:0;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--dsw-alias-bg-base)}
+.aw-stage{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:0;border:0;background:transparent;padding:0;cursor:zoom-in}
+.aw-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.aw-canvasBar{position:absolute;top:12px;right:12px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--dsw-alias-bg-layer-2);box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
+.aw-iconBtn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.aw-iconBtn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.aw-canvasFoot{position:absolute;left:14px;right:14px;bottom:10px;display:flex;align-items:center;gap:10px;color:var(--dsw-alias-label-secondary);font-size:11px;pointer-events:none}
+.aw-hint{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--dsw-alias-label-secondary);font-size:13px;text-align:center}
+.aw-panel{flex:none;display:flex;flex-direction:column;width:352px;min-height:0;overflow:auto;padding:14px 16px 20px;border-left:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);scrollbar-gutter:stable}
+.aw-panelHead{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.aw-panelTitle{margin:0;font-size:14px;font-weight:500}
+.aw-panelKicker{color:var(--dsw-alias-label-secondary);font-size:11px}
+.aw-field{margin-top:14px}
+.aw-fieldHead{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.aw-label{font-size:12px;color:var(--dsw-alias-label-secondary)}
+.aw-text{box-sizing:border-box;width:100%;min-height:112px;max-height:280px;resize:vertical;margin:0;padding:9px 10px;border:0;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}
+.aw-textShort{min-height:64px;max-height:150px}
+.aw-textEmpty{color:var(--dsw-alias-label-secondary);font-style:italic}
+.aw-tags{display:flex;flex-wrap:wrap;gap:5px;max-height:150px;overflow:auto}
+.aw-tag{height:23px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:21px;cursor:pointer}
+.aw-tag:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.aw-info{display:flex;flex-direction:column;gap:4px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+.aw-panelActions{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+.aw-gridWrap{flex:1;min-height:0;overflow:auto;padding:16px 20px 32px;scrollbar-gutter:stable}
+.aw-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.aw-tile{position:relative;min-width:0}
+.aw-thumb{box-sizing:border-box;display:block;width:100%;aspect-ratio:3/4;padding:0;border:0;border-radius:8px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;cursor:pointer;outline:0}
+.aw-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.aw-thumb[aria-current="true"]{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary)}
+.aw-star{position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:rgba(12,14,18,.55);color:#fff;cursor:pointer;opacity:0;transition:opacity .12s ease}
+.aw-tile:hover .aw-star,.aw-star[data-on="true"],.aw-star:focus-visible{opacity:1}
+.aw-star[data-on="true"]{color:#f4b64a}
+.aw-tileId{display:flex;align-items:center;gap:5px;margin-top:4px;color:var(--dsw-alias-label-secondary);font-size:11px}
+.aw-tileId span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-ideas{padding:16px 24px 32px;overflow:auto}
+.aw-ideas h2{margin:0 0 4px;font-size:14px;font-weight:500}
+.aw-ideas p{margin:0 0 14px;color:var(--dsw-alias-label-secondary);font-size:12px}
+.aw-cloud{display:flex;flex-wrap:wrap;gap:6px}
+.aw-cloudTag{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}
+.aw-cloudTag:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.aw-cloudTag b{color:var(--dsw-alias-label-secondary);font-weight:400;font-size:11px}
+.aw-notice{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:32px 24px;color:var(--dsw-alias-label-secondary);font-size:13px}
+.aw-noticeError{color:var(--dsw-alias-state-error-primary)}
+.aw-empty{padding:60px 0;color:var(--dsw-alias-label-secondary);font-size:13px;text-align:center}
+.aw-lightbox{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(8,10,14,.82);cursor:zoom-out}
+.aw-lightbox img{max-width:92vw;max-height:88vh;object-fit:contain;border-radius:6px;cursor:default}
+.aw-lightboxClose{position:absolute;top:16px;right:16px;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.18);color:#fff;cursor:pointer}
+.aw-lightboxClose:hover{background:rgba(255,255,255,.3)}
+@media (max-width:1080px){
+  .aw-panel{width:310px}
+  .aw-side{width:250px}
+}
+@media (max-width:900px){
+  .aw-main{flex-direction:column}
+  .aw-side{width:auto;border-right:0;border-bottom:0.5px solid var(--dsw-alias-border-l1);max-height:38vh}
+  .aw-panel{width:auto;border-left:0;border-top:0.5px solid var(--dsw-alias-border-l1)}
+  .aw-canvas{min-height:280px}
+}
+`
+
+    const EN = {
+      panel: 'Annerose workbench',
+      title: 'Annerose workbench',
+      close: 'Back to conversation',
+      refresh: 'Reload records',
+      tabGallery: 'Gallery',
+      tabBoard: 'Workbench',
+      tabOutputs: 'Outputs',
+      tabDataset: 'Data',
+      tabIdeas: 'Ideas',
+      tabFavorites: 'Favorites',
+      tabLabel: 'Views',
+      searchPlaceholder: 'Search prompt or tag',
+      searchLabel: 'Search prompts and tags',
+      clearSearch: 'Clear search',
+      ratingLabel: 'Rating filter',
+      ratingAll: 'All',
+      'rating.sensitive': 'Sensitive',
+      'rating.questionable': 'Questionable',
+      'rating.explicit': 'Explicit',
+      records: 'Records',
+      recent: 'All records',
+      favoritesOnly: 'Favorites',
+      summary: '{shown} / {total}',
+      loading: 'Reading the prompt table…',
+      loadFailed: 'Could not read the prompt table: {message}',
+      retry: 'Retry',
+      empty: 'No record matches the current search and filters.',
+      resetFilters: 'Clear filters',
+      emptyBoard: 'Pick a record on the left to see its image and prompt here.',
+      prompt: 'Prompt',
+      negative: 'Negative prompt',
+      tags: 'Tags',
+      noPrompt: '(empty)',
+      noTags: '(no tags)',
+      noNegative: '(none)',
+      copyPrompt: 'Copy prompt',
+      copyNegative: 'Copy negative',
+      copied: 'Copied',
+      copyFailed: 'Copy failed',
+      favoriteAdd: 'Add to favorites',
+      favoriteRemove: 'Remove from favorites',
+      details: 'Details',
+      sourceFile: 'Source file',
+      dimensions: '{width} × {height}',
+      openRecord: 'Open record {id}',
+      openImage: 'Enlarge image',
+      closeImage: 'Close image',
+      searchTag: 'Search tag {tag}',
+      prev: 'Previous record',
+      next: 'Next record',
+      ideasTitle: 'Tags in this table',
+      ideasHint: 'Pick a tag to filter the records.',
+      noTagsAtAll: 'No tags recorded.',
+      index: '{current} / {total}',
+      dataTable: 'Prompt table',
+      regenerate: 'Regenerate',
+      generating: 'Sampling…',
+      generated: 'Generated',
+      reference: 'Reference',
+      comfyReady: 'ComfyUI connected · {lora}',
+      comfyOffline: 'ComfyUI is not running at {url}',
+      generateFailed: '{message}',
+      loraLabel: 'LoRA',
+      strengthLabel: 'Strength',
+      triggerLabel: 'Trigger',
+      triggerPlaceholder: 'LoRA trigger word',
+      promptEditHint: 'Edit the text before sampling',
+      resetPrompt: 'Reset to record',
+      edited: 'edited',
+      outputCount: '{count} generated',
+      outputEmpty: 'No generated image yet.',
+      outputPick: 'Pick a generated image to see its prompt and settings.',
+      outputOnlyCurrent: 'Only this record',
+      seedLabel: 'Seed',
+      samplerLabel: 'Sampler',
+      noMeta: 'This file carries no sampling metadata.',
+      openOutput: 'Open generated image',
+      datasetTitle: 'Training data',
+      datasetPick: 'Pick a dataset version on the left.',
+      datasetLoading: 'Reading the dataset…',
+      datasetEmpty: 'This version has no image.',
+      copyCaption: 'Copy caption',
+      captionLabel: 'Caption',
+      imageCount: '{count} images',
+      noCaption: '(no caption file)',
+      sourceLabel: 'Source',
+      sessionResults: 'Generations',
+    }
+    const ZH = {
+      panel: 'Annerose 工作台',
+      title: 'Annerose 工作台',
+      close: '返回对话',
+      refresh: '重新读取',
+      tabGallery: '图库',
+      tabBoard: '工作台',
+      tabOutputs: '输出',
+      tabDataset: '数据',
+      tabIdeas: '灵感',
+      tabFavorites: '收藏',
+      tabLabel: '视图',
+      searchPlaceholder: '搜索提示词或标签',
+      searchLabel: '搜索提示词与标签',
+      clearSearch: '清除搜索',
+      ratingLabel: '分级筛选',
+      ratingAll: '全部',
+      'rating.sensitive': 'Sensitive',
+      'rating.questionable': 'Questionable',
+      'rating.explicit': 'Explicit',
+      records: '记录',
+      recent: '全部记录',
+      favoritesOnly: '收藏',
+      summary: '{shown} / {total}',
+      loading: '正在读取提示词表…',
+      loadFailed: '无法读取提示词表：{message}',
+      retry: '重试',
+      empty: '当前搜索与筛选条件下没有匹配的记录。',
+      resetFilters: '清除筛选',
+      emptyBoard: '从左侧选择一条记录，这里会显示大图和提示词。',
+      prompt: '提示词',
+      negative: '负面提示词',
+      tags: '标签',
+      noPrompt: '（空）',
+      noTags: '（无标签）',
+      noNegative: '（无）',
+      copyPrompt: '复制提示词',
+      copyNegative: '复制负面提示词',
+      copied: '已复制',
+      copyFailed: '复制失败',
+      favoriteAdd: '加入收藏',
+      favoriteRemove: '取消收藏',
+      details: '信息',
+      sourceFile: '原图路径',
+      dimensions: '{width} × {height}',
+      openRecord: '打开记录 {id}',
+      openImage: '放大图片',
+      closeImage: '关闭图片',
+      searchTag: '搜索标签 {tag}',
+      prev: '上一条',
+      next: '下一条',
+      ideasTitle: '这张表里的标签',
+      ideasHint: '点一个标签，用它过滤记录。',
+      noTagsAtAll: '没有标签。',
+      index: '{current} / {total}',
+      dataTable: '提示词表',
+      regenerate: '重新生成',
+      generating: '生成中…',
+      generated: '生成结果',
+      reference: '参考图',
+      comfyReady: 'ComfyUI 已连接 · {lora}',
+      comfyOffline: 'ComfyUI 没有在 {url} 运行',
+      generateFailed: '{message}',
+      loraLabel: 'LoRA',
+      strengthLabel: '强度',
+      triggerLabel: '触发词',
+      triggerPlaceholder: 'LoRA 触发词（留空则不加）',
+      promptEditHint: '可以直接改，生成用改后的文本',
+      resetPrompt: '恢复原提示词',
+      edited: '已改',
+      outputCount: '共 {count} 张生成',
+      outputEmpty: '还没有生成过图片。',
+      outputPick: '选一张生成结果，这里显示它的提示词和参数。',
+      outputOnlyCurrent: '只看这条记录',
+      seedLabel: '种子',
+      samplerLabel: '采样器',
+      noMeta: '这个文件里没有采样参数。',
+      openOutput: '查看大图',
+      datasetTitle: '训练集',
+      datasetPick: '在左侧选一个数据集版本。',
+      datasetLoading: '正在读取数据集…',
+      datasetEmpty: '这个版本里没有图片。',
+      copyCaption: '复制 caption',
+      captionLabel: 'Caption',
+      imageCount: '{count} 张',
+      noCaption: '（没有 caption 文件）',
+      sourceLabel: '数据源',
+      sessionResults: '生成记录',
+    }
+
+    /** Defaults used when nothing valid is stored. */
+    const DEFAULTS = {
+      favorites: [],
+      query: '',
+      rating: 'all',
+      tab: 'board',
+      selectedId: null,
+      lora: '',
+      strength: 0.85,
+      trigger: null,
+      edited: {},
+      source: 'table',
+    }
+
+    /**
+     * Normalize a stored preference record, dropping anything unusable.
+     * @param value - parsed `localStorage` value.
+     * @returns complete preferences.
+     */
+    function normalize(value) {
+      if (value === null || typeof value !== 'object') return DEFAULTS
+      return {
+        favorites: Array.isArray(value.favorites) ? value.favorites.filter(id => typeof id === 'string') : [],
+        query: typeof value.query === 'string' ? value.query : '',
+        rating: RATING_VALUES.includes(value.rating) ? value.rating : 'all',
+        tab: TABS.includes(value.tab) ? value.tab : 'board',
+        selectedId: typeof value.selectedId === 'string' ? value.selectedId : null,
+        lora: typeof value.lora === 'string' ? value.lora : '',
+        strength: Number.isFinite(value.strength) && value.strength > 0 && value.strength <= 2 ? value.strength : 0.85,
+        trigger: typeof value.trigger === 'string' ? value.trigger : null,
+        edited: normalizeEdited(value.edited),
+        source: typeof value.source === 'string' && (value.source === 'table' || value.source.startsWith('dataset:'))
+          ? value.source
+          : 'table',
+      }
+    }
+
+    /**
+     * Keep only the prompt edits that carry text.
+     * @param value - the stored per-record edit map.
+     * @returns a map from record id to `{ prompt?, negative? }`.
+     */
+    function normalizeEdited(value) {
+      const out = {}
+      if (value === null || typeof value !== 'object') return out
+      for (const [id, entry] of Object.entries(value)) {
+        if (entry === null || typeof entry !== 'object') continue
+        const next = {}
+        if (typeof entry.prompt === 'string') next.prompt = entry.prompt
+        if (typeof entry.negative === 'string') next.negative = entry.negative
+        if (Object.keys(next).length > 0) out[id] = next
+      }
+      return out
+    }
+
+    /**
+     * Read this browser's saved favorites, filters and open tab.
+     * @returns the stored preferences, or the defaults when nothing valid is stored.
+     */
+    function readPreferences() {
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY)
+        if (raw === null) return DEFAULTS
+        return normalize(JSON.parse(raw))
+      } catch (error) {
+        console.warn('annerose-workbench: stored preferences are unreadable:', error)
+        return DEFAULTS
+      }
+    }
+
+    /**
+     * Save favorites, filters and open tab in this browser.
+     * @param next - the full preference record.
+     */
+    function writePreferences(next) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      } catch (error) {
+        console.warn('annerose-workbench: could not save preferences:', error)
+      }
+    }
+
+    /** Copy text, falling back to a hidden textarea on insecure origins. */
+    async function copyText(text) {
+      try {
+        if (navigator.clipboard !== undefined) {
+          await navigator.clipboard.writeText(text)
+          return true
+        }
+      } catch {
+        // Fall through to the selection-based copy below.
+      }
+      try {
+        const area = document.createElement('textarea')
+        area.value = text
+        area.setAttribute('readonly', '')
+        area.style.position = 'fixed'
+        area.style.opacity = '0'
+        document.body.appendChild(area)
+        area.select()
+        const ok = document.execCommand('copy')
+        area.remove()
+        return ok
+      } catch {
+        return false
+      }
+    }
+
+    /** The browser URL of one record's image. */
+    function imageUrl(item) {
+      if (typeof item.imageUrl === 'string' && item.imageUrl !== '') return item.imageUrl
+      return `${ROUTE}/image?id=${encodeURIComponent(item.id)}`
+    }
+
+    /** The rating label shown for a record. */
+    function ratingText(rating, t) {
+      return RATING_VALUES.includes(rating) ? t(`rating.${rating}`) : rating
+    }
+
+    function SearchGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('circle', { cx: 9, cy: 9, r: 5.5, stroke: 'currentColor', strokeWidth: 1.6 }),
+      h('path', { d: 'm13.2 13.2 4 4', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))
+    }
+
+    function CloseGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'm5.5 5.5 9 9m0-9-9 9',
+        stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round',
+      }))
+    }
+
+    function RefreshGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5V9h-4.5',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+    }
+
+    function StarGlyph({ size, filled }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'm10 2.8 2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 8.1l5-.7Z',
+        fill: filled ? 'currentColor' : 'none',
+        stroke: 'currentColor', strokeWidth: 1.4, strokeLinejoin: 'round',
+      }))
+    }
+
+    function ChevronGlyph({ size, direction }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: direction === 'left' ? 'm12 5-5 5 5 5' : 'm8 5 5 5-5 5',
+        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+    }
+
+    function GridGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('rect', { x: 3, y: 3, width: 5.5, height: 5.5, rx: 1.4, stroke: 'currentColor', strokeWidth: 1.5 }),
+      h('rect', { x: 11.5, y: 3, width: 5.5, height: 5.5, rx: 1.4, stroke: 'currentColor', strokeWidth: 1.5 }),
+      h('rect', { x: 3, y: 11.5, width: 5.5, height: 5.5, rx: 1.4, stroke: 'currentColor', strokeWidth: 1.5 }),
+      h('rect', { x: 11.5, y: 11.5, width: 5.5, height: 5.5, rx: 1.4, stroke: 'currentColor', strokeWidth: 1.5 }))
+    }
+
+    function BoardGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('rect', { x: 2.8, y: 3.2, width: 5.6, height: 13.6, rx: 1.4, stroke: 'currentColor', strokeWidth: 1.5 }),
+      h('rect', { x: 11.2, y: 3.2, width: 6, height: 6, rx: 1.4, stroke: 'currentColor', strokeWidth: 1.5 }),
+      h('rect', { x: 11.2, y: 11.8, width: 6, height: 5, rx: 1.4, stroke: 'currentColor', strokeWidth: 1.5 }))
+    }
+
+    function SparkGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'M10 2.6l1.6 4.2 4.2 1.6-4.2 1.6L10 14.2 8.4 10 4.2 8.4l4.2-1.6Z',
+        stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round',
+      }))
+    }
+
+    function ZoomGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('circle', { cx: 9, cy: 9, r: 5.5, stroke: 'currentColor', strokeWidth: 1.6 }),
+      h('path', { d: 'm13.2 13.2 4 4M7 9h4M9 7v4', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))
+    }
+
+    function ImageGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('rect', { x: 2.8, y: 3.6, width: 14.4, height: 12.8, rx: 2, stroke: 'currentColor', strokeWidth: 1.5 }),
+      h('circle', { cx: 7.2, cy: 8, r: 1.4, stroke: 'currentColor', strokeWidth: 1.3 }),
+      h('path', { d: 'm3.4 14.6 4.2-4.2 3 3 2.2-2.2 4.4 4.4', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    function LayersGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', { d: 'm10 2.8 7 3.6-7 3.6-7-3.6Z', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round' }),
+      h('path', { d: 'm3 10.4 7 3.6 7-3.6', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      h('path', { d: 'm3 14.2 7 3.4 7-3.4', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    /** One thumbnail card in the gallery and favorites grids. */
+    function Tile({ item, selected, favorite, onOpen, onToggleFavorite, t }) {
+      return h('div', { className: 'aw-tile' },
+        h('button', {
+          type: 'button',
+          className: 'aw-thumb',
+          'aria-current': selected ? 'true' : 'false',
+          'aria-label': t('openRecord', { id: item.id }),
+          title: item.file !== '' ? item.file : item.id,
+          onClick: () => { onOpen(item.id) },
+        }, h('img', {
+          src: imageUrl(item),
+          alt: item.file !== '' ? item.file : item.id,
+          loading: 'lazy',
+          decoding: 'async',
+        })),
+        h('button', {
+          type: 'button',
+          className: 'aw-star',
+          'data-on': favorite ? 'true' : 'false',
+          'aria-pressed': favorite ? 'true' : 'false',
+          'aria-label': favorite ? t('favoriteRemove') : t('favoriteAdd'),
+          title: favorite ? t('favoriteRemove') : t('favoriteAdd'),
+          onClick: (event) => { event.stopPropagation(); onToggleFavorite(item.id) },
+        }, h(StarGlyph, { size: 14, filled: favorite })),
+        h('div', { className: 'aw-tileId' },
+          h('span', { className: 'aw-dot', 'data-rating': item.rating }),
+          h('span', { title: item.id }, item.id)))
+    }
+
+    /** One row in the left record list. */
+    function RecordRow({ item, selected, favorite, onOpen, t }) {
+      return h('button', {
+        type: 'button',
+        className: 'aw-row',
+        'aria-current': selected ? 'true' : 'false',
+        'aria-label': t('openRecord', { id: item.id }),
+        onClick: () => { onOpen(item.id) },
+      },
+      h('span', { className: 'aw-rowImg' }, h('img', {
+        src: imageUrl(item),
+        alt: item.file !== '' ? item.file : item.id,
+        loading: 'lazy',
+        decoding: 'async',
+      })),
+      h('span', { className: 'aw-rowBody' },
+        h('span', { className: 'aw-rowId' }, item.id),
+        h('span', { className: 'aw-rowMeta' },
+          item.rating !== '' ? h('span', { className: 'aw-dot', 'data-rating': item.rating }) : null,
+          item.rating !== '' ? h('span', null, ratingText(item.rating, t)) : null,
+          favorite ? h(StarGlyph, { size: 11, filled: true }) : null)))
+    }
+
+    /** The right-hand prompt panel for the selected record. */
+    function PromptPanel({
+      item, favorite, copied, run, comfy, lora, strength, trigger, draft,
+      results, activeKey, onPickResult,
+      onCopy, onToggleFavorite, onSearchTag, onGenerate, onLora, onStrength, onTrigger,
+      onEditPrompt, onEditNegative, onResetEdit, t,
+    }) {
+      const dims = item.width !== null && item.height !== null
+        ? t('dimensions', { width: item.width, height: item.height })
+        : ''
+      const loraOptions = comfy.loras
+      const currentLora = loraOptions.includes(lora)
+        ? lora
+        : loraOptions.includes(comfy.lora)
+          ? comfy.lora
+          : loraOptions[0] ?? ''
+      const triggerValue = trigger === null ? comfy.trigger : trigger
+      const promptText = typeof draft.prompt === 'string' ? draft.prompt : item.prompt
+      const negativeText = typeof draft.negative === 'string' ? draft.negative : item.negative
+      const isEdited = typeof draft.prompt === 'string' || typeof draft.negative === 'string'
+      return h('aside', { className: 'aw-panel', 'aria-label': t('details') },
+        h('div', { className: 'aw-panelHead' },
+          h('h2', { className: 'aw-panelTitle' }, t('prompt')),
+          h('span', { className: 'aw-spacer' }),
+          h('span', { className: 'aw-panelKicker' }, item.id)),
+        h('span', { className: 'aw-fieldHead' },
+          h('span', { className: 'aw-badge' }, ratingText(item.rating, t)),
+          dims !== '' ? h('span', { className: 'aw-badge' }, dims) : null),
+        h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' },
+            h('span', { className: 'aw-label' }, t('prompt')),
+            isEdited ? h('span', { className: 'aw-badge' }, t('edited')) : null,
+            h('span', { className: 'aw-spacer' }),
+            isEdited ? h('button', {
+              type: 'button',
+              className: 'aw-button',
+              onClick: onResetEdit,
+            }, t('resetPrompt')) : null,
+            h('button', {
+              type: 'button',
+              className: 'aw-button',
+              disabled: promptText === '',
+              'data-done': copied === 'prompt' ? 'true' : 'false',
+              onClick: () => { onCopy('prompt', promptText) },
+            }, copied === 'prompt' ? t('copied') : t('copyPrompt'))),
+          h('textarea', {
+            className: promptText === '' ? 'aw-text aw-textEmpty' : 'aw-text',
+            spellCheck: false,
+            value: promptText === '' ? t('noPrompt') : promptText,
+            'aria-label': t('prompt'),
+            onChange: (event) => { onEditPrompt(event.target.value) },
+          })),
+        h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' },
+            h('span', { className: 'aw-label' }, t('negative')),
+            h('span', { className: 'aw-spacer' }),
+            h('button', {
+              type: 'button',
+              className: 'aw-button',
+              disabled: negativeText === '',
+              'data-done': copied === 'negative' ? 'true' : 'false',
+              onClick: () => { onCopy('negative', negativeText) },
+            }, copied === 'negative' ? t('copied') : t('copyNegative'))),
+          h('textarea', {
+            className: negativeText === '' ? 'aw-text aw-textShort aw-textEmpty' : 'aw-text aw-textShort',
+            spellCheck: false,
+            value: negativeText === '' ? t('noNegative') : negativeText,
+            'aria-label': t('negative'),
+            onChange: (event) => { onEditNegative(event.target.value) },
+          })),
+        h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' },
+            h('span', { className: 'aw-label' }, t('tags'))),
+          item.tags.length === 0
+            ? h('span', { className: 'aw-textEmpty' }, t('noTags'))
+            : h('div', { className: 'aw-tags' }, item.tags.map(tag => h('button', {
+              key: tag,
+              type: 'button',
+              className: 'aw-tag',
+              title: t('searchTag', { tag }),
+              onClick: () => { onSearchTag(tag) },
+            }, tag)))),
+        h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' }, h('span', { className: 'aw-label' }, t('details'))),
+          h('div', { className: 'aw-info' },
+            h('span', null, `${t('sourceFile')}: ${item.source}`),
+            item.file !== '' ? h('span', null, `file: ${item.file}`) : null)),
+        loraOptions.length > 0 && h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' },
+            h('span', { className: 'aw-label' }, t('loraLabel')),
+            h('span', { className: 'aw-spacer' }),
+            h('span', { className: 'aw-rangeValue' }, strength.toFixed(2))),
+          h('select', {
+            className: 'aw-select',
+            value: currentLora,
+            'aria-label': t('loraLabel'),
+            onChange: (event) => { onLora(event.target.value) },
+          }, loraOptions.map(name => h('option', { key: name, value: name }, name))),
+          h('div', { className: 'aw-fieldHead', style: { marginTop: '8px' } },
+            h('span', { className: 'aw-label' }, t('triggerLabel'))),
+          h('input', {
+            className: 'aw-input',
+            type: 'text',
+            value: triggerValue,
+            placeholder: t('triggerPlaceholder'),
+            'aria-label': t('triggerLabel'),
+            onChange: (event) => { onTrigger(event.target.value) },
+          }),
+          h('div', { className: 'aw-range' },
+            h('span', { className: 'aw-label' }, t('strengthLabel')),
+            h('input', {
+              type: 'range',
+              min: 0.2,
+              max: 1.4,
+              step: 0.05,
+              value: strength,
+              'aria-label': t('strengthLabel'),
+              onChange: (event) => { onStrength(Number(event.target.value)) },
+            }))),
+        h('div', { className: 'aw-panelActions' },
+          h('button', {
+            type: 'button',
+            className: 'aw-button aw-buttonPrimary',
+            disabled: run.status === 'running' || promptText === '',
+            onClick: onGenerate,
+          }, run.status === 'running' ? t('generating') : t('regenerate')),
+          h('span', {
+            className: 'aw-genStatus',
+            'data-error': run.status === 'error' ? 'true' : 'false',
+          },
+          h('span', {
+            className: 'aw-dotLive',
+            'data-off': comfy.reachable ? 'false' : 'true',
+          }),
+          h('span', null,
+            run.status === 'error'
+              ? run.error
+              : comfy.status !== 'ready'
+                ? t('loading')
+                : comfy.reachable
+                  ? t('comfyReady', { lora: comfy.lora })
+                  : t('comfyOffline', { url: comfy.comfyUrl === '' ? '127.0.0.1:8188' : comfy.comfyUrl }))),
+          h('button', {
+            type: 'button',
+            className: 'aw-button',
+            disabled: promptText === '',
+            'data-done': copied === 'prompt' ? 'true' : 'false',
+            onClick: () => { onCopy('prompt', promptText) },
+          }, copied === 'prompt' ? t('copied') : t('copyPrompt')),
+          h('button', {
+            type: 'button',
+            className: 'aw-button',
+            'aria-pressed': favorite ? 'true' : 'false',
+            onClick: () => { onToggleFavorite(item.id) },
+          }, h(StarGlyph, { size: 14, filled: favorite }),
+          h('span', null, favorite ? t('favoriteRemove') : t('favoriteAdd')))),
+        results.length > 0 && h('div', { className: 'aw-field' },
+          h('div', { className: 'aw-fieldHead' },
+            h('span', { className: 'aw-label' }, t('sessionResults')),
+            h('span', { className: 'aw-spacer' }),
+            h('span', { className: 'aw-badge' }, String(results.length))),
+          h('div', { className: 'aw-results' }, results.map(result => h('button', {
+            key: result.key,
+            type: 'button',
+            className: 'aw-resultThumb',
+            'aria-current': result.key === activeKey ? 'true' : 'false',
+            title: result.seed === null ? result.filename : `${result.filename} · seed ${String(result.seed)}`,
+            onClick: () => { onPickResult(result.key) },
+          }, h('img', {
+            src: `${ROUTE}/generated?filename=${encodeURIComponent(result.filename)}&subfolder=${encodeURIComponent(result.subfolder)}&type=${encodeURIComponent(result.type)}&v=${String(result.at)}`,
+            alt: result.filename,
+            loading: 'lazy',
+            decoding: 'async',
+          }))))))
+    }
+
+    /** The workbench page occupying the main area. */
+    function Workbench({ t, onClose }) {
+      const [preferences, setPreferences] = useState(readPreferences)
+      const [records, setRecords] = useState({ status: 'loading', items: [], error: '', readAt: null, sourceKind: 'table' })
+      const [copied, setCopied] = useState('')
+      const [zoomed, setZoomed] = useState(false)
+      const [comfy, setComfy] = useState({ status: 'checking', reachable: false, comfyUrl: '', lora: '', loras: [], trigger: '' })
+      const [run, setRun] = useState({ status: 'idle', error: '', images: [], at: 0, forId: '' })
+      const [gallery, setGallery] = useState({ items: [], active: '' })
+      const [history, setHistory] = useState({ recordKey: '', status: 'idle', items: [] })
+      const [historyTick, setHistoryTick] = useState(0)
+      const [showResult, setShowResult] = useState(true)
+      const [outputs, setOutputs] = useState({ status: 'idle', items: [], error: '' })
+      const [picked, setPicked] = useState(null)
+      const [outputZoom, setOutputZoom] = useState(false)
+      const [outputOnlyCurrent, setOutputOnlyCurrent] = useState(false)
+      const [dataset, setDataset] = useState({ status: 'idle', folders: [], root: '' })
+      const [version, setVersion] = useState({ id: '', status: 'idle', items: [], error: '' })
+      const [pickedImage, setPickedImage] = useState(null)
+      const request = useRef(null)
+      const copyTimer = useRef(null)
+      const [sources, setSources] = useState([])
+
+      const refresh = useCallback(() => {
+        if (request.current !== null) request.current.abort()
+        const controller = new AbortController()
+        request.current = controller
+        setRecords(previous => ({ ...previous, status: 'loading', error: '' }))
+        fetch(`${ROUTE}/items?source=${encodeURIComponent(preferences.source)}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+          headers: { accept: 'application/json' },
+        }).then(async (response) => {
+          if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+          const payload = await response.json()
+          if (controller.signal.aborted) return
+          setRecords({
+            status: 'ready',
+            items: Array.isArray(payload.items)
+              ? payload.items.filter(entry => entry !== null && typeof entry === 'object' && typeof entry.id === 'string')
+              : [],
+            error: '',
+            readAt: typeof payload.readAt === 'string' ? payload.readAt : null,
+            sourceKind: payload?.source?.kind === 'dataset' ? 'dataset' : 'table',
+          })
+        }).catch((error) => {
+          if (controller.signal.aborted) return
+          setRecords(previous => ({
+            ...previous,
+            status: 'error',
+            error: error instanceof Error ? error.message : String(error),
+          }))
+        })
+      }, [preferences.source])
+
+      useEffect(() => {
+        refresh()
+        return () => {
+          if (request.current !== null) request.current.abort()
+        }
+      }, [refresh])
+
+      useEffect(() => {
+        let alive = true
+        fetch(`${ROUTE}/status`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            if (!alive) return
+            setComfy({
+              status: 'ready',
+              reachable: payload !== null && typeof payload === 'object' && payload.reachable === true,
+              comfyUrl: typeof payload?.comfyUrl === 'string' ? payload.comfyUrl : '',
+              lora: typeof payload?.lora === 'string' ? payload.lora : '',
+              loras: Array.isArray(payload?.loras) ? payload.loras.filter(name => typeof name === 'string') : [],
+              trigger: typeof payload?.trigger === 'string' ? payload.trigger : '',
+            })
+          })
+          .catch(() => {
+            if (alive) setComfy({ status: 'ready', reachable: false, comfyUrl: '', lora: '', loras: [], trigger: '' })
+          })
+        return () => { alive = false }
+      }, [])
+
+      useEffect(() => {
+        let alive = true
+        fetch(`${ROUTE}/sources`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            if (alive) setSources(Array.isArray(payload?.sources) ? payload.sources : [])
+          })
+          .catch(() => {
+            if (alive) setSources([])
+          })
+        return () => { alive = false }
+      }, [])
+
+      const loadOutputs = useCallback(() => {
+        setOutputs(previous => ({ ...previous, status: 'loading', error: '' }))
+        fetch(`${ROUTE}/outputs`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            setOutputs({
+              status: 'ready',
+              items: Array.isArray(payload?.items) ? payload.items.filter(item => item !== null && typeof item === 'object') : [],
+              error: '',
+            })
+          })
+          .catch((error) => {
+            setOutputs({ status: 'error', items: [], error: error instanceof Error ? error.message : String(error) })
+          })
+      }, [])
+
+      const pickOutput = useCallback((item) => {
+        const key = `${item.dir}/${item.subfolder}/${item.filename}`
+        setPicked({ key, item, status: 'loading', meta: null })
+        const query = `dir=${encodeURIComponent(item.dir)}&subfolder=${encodeURIComponent(item.subfolder)}&filename=${encodeURIComponent(item.filename)}`
+        fetch(`${ROUTE}/output-meta?${query}`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            setPicked(previous => (previous !== null && previous.key === key
+              ? { ...previous, status: 'ready', meta: payload === null ? null : (payload.meta ?? null) }
+              : previous))
+          })
+          .catch(() => {
+            setPicked(previous => (previous !== null && previous.key === key
+              ? { ...previous, status: 'error', meta: null }
+              : previous))
+          })
+      }, [])
+
+      const loadDataset = useCallback(() => {
+        setDataset(previous => ({ ...previous, status: 'loading' }))
+        fetch(`${ROUTE}/dataset`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            setDataset({
+              status: 'ready',
+              root: typeof payload?.root === 'string' ? payload.root : '',
+              folders: Array.isArray(payload?.folders) ? payload.folders : [],
+            })
+          })
+          .catch(() => {
+            setDataset(previous => ({ ...previous, status: 'error' }))
+          })
+      }, [])
+
+      const openVersion = useCallback((id) => {
+        setVersion({ id, status: 'loading', items: [], error: '' })
+        setPickedImage(null)
+        fetch(`${ROUTE}/dataset-items?path=${encodeURIComponent(id)}`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            const items = Array.isArray(payload?.items) ? payload.items : []
+            setVersion({ id, status: 'ready', items, error: '' })
+            if (items.length > 0) setPickedImage(items[0])
+          })
+          .catch((error) => {
+            setVersion({
+              id,
+              status: 'error',
+              items: [],
+              error: error instanceof Error ? error.message : String(error),
+            })
+          })
+      }, [])
+
+      useEffect(() => { writePreferences(preferences) }, [preferences])
+
+      useEffect(() => () => {
+        if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+      }, [])
+
+      const rating = RATING_VALUES.includes(preferences.rating) ? preferences.rating : 'all'
+      const query = typeof preferences.query === 'string' ? preferences.query : ''
+      const tab = TABS.includes(preferences.tab) ? preferences.tab : 'board'
+      const favorites = useMemo(() => new Set(preferences.favorites), [preferences.favorites])
+      const terms = useMemo(
+        () => query.trim().toLowerCase().split(/\s+/u).filter(term => term !== ''),
+        [query],
+      )
+
+      const visible = useMemo(() => records.items.filter((item) => {
+        if (rating !== 'all' && item.rating !== rating) return false
+        if (terms.length === 0) return true
+        const tags = Array.isArray(item.tags) ? item.tags.join('\n') : ''
+        const haystack = `${String(item.prompt ?? '')}\n${tags}`.toLowerCase()
+        return terms.every(term => haystack.includes(term))
+      }), [records.items, rating, terms])
+
+      const shown = useMemo(
+        () => (tab === 'favorites' ? visible.filter(item => favorites.has(item.id)) : visible),
+        [visible, favorites, tab],
+      )
+
+      const selected = useMemo(() => {
+        if (shown.length === 0) return null
+        const found = shown.find(item => item.id === preferences.selectedId)
+        return found === undefined ? shown[0] : found
+      }, [shown, preferences.selectedId])
+
+      /** Keep the stored selection on a record the current filters show. */
+      useEffect(() => {
+        if (outputs.status !== 'idle') return
+        loadOutputs()
+      }, [outputs.status, loadOutputs])
+
+      useEffect(() => {
+        if (preferences.tab !== 'dataset' || dataset.status !== 'idle') return
+        loadDataset()
+      }, [preferences.tab, dataset.status, loadDataset])
+
+      useEffect(() => {
+        if (selected === null || preferences.selectedId === selected.id) return
+        setPreferences(previous => ({ ...previous, selectedId: selected.id }))
+      }, [selected, preferences.selectedId])
+
+      /** Load the recorded generations of the selected record. */
+      const selectedKey = selected === null ? '' : selected.id
+      useEffect(() => {
+        if (selectedKey === '') {
+          setHistory({ recordKey: '', status: 'idle', items: [] })
+          return
+        }
+        let alive = true
+        fetch(`${ROUTE}/history?record=${encodeURIComponent(selectedKey)}&limit=30`, {
+          cache: 'no-store',
+          headers: { accept: 'application/json' },
+        })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            if (!alive) return
+            setHistory({
+              recordKey: selectedKey,
+              status: 'ready',
+              items: Array.isArray(payload?.records) ? payload.records : [],
+            })
+          })
+          .catch(() => {
+            if (alive) setHistory({ recordKey: selectedKey, status: 'error', items: [] })
+          })
+        return () => { alive = false }
+      }, [selectedKey, historyTick])
+
+      const step = useCallback((delta) => {
+        if (shown.length === 0) return
+        const anchor = selected === null ? -1 : shown.findIndex(item => item.id === selected.id)
+        const index = (anchor + delta + shown.length) % shown.length
+        setPreferences(previous => ({ ...previous, selectedId: shown[index].id }))
+      }, [shown, selected])
+
+      const toggleFavorite = useCallback((id) => {
+        setPreferences((previous) => {
+          const has = previous.favorites.includes(id)
+          return {
+            ...previous,
+            favorites: has
+              ? previous.favorites.filter(entry => entry !== id)
+              : [...previous.favorites, id],
+          }
+        })
+      }, [])
+
+      const handleCopy = useCallback((key, text) => {
+        void copyText(text).then((ok) => {
+          setCopied(ok ? key : `${key}:failed`)
+          if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+          copyTimer.current = window.setTimeout(() => { setCopied('') }, 1600)
+        })
+      }, [])
+
+      const generate = useCallback(() => {
+        if (selected === null || run.status === 'running') return
+        const item = selected
+        const edit = preferences.edited[item.id] ?? {}
+        const prompt = typeof edit.prompt === 'string' ? edit.prompt : item.prompt
+        const negative = typeof edit.negative === 'string' ? edit.negative : item.negative
+        setRun(previous => ({ ...previous, status: 'running', error: '' }))
+        fetch(`${ROUTE}/generate`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            id: item.id,
+            prompt,
+            negative,
+            width: item.width,
+            height: item.height,
+            lora: preferences.lora,
+            strength: preferences.strength,
+            trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
+          }),
+        }).then(async (response) => {
+          const payload = await response.json().catch(() => ({}))
+          if (!response.ok || typeof payload?.error === 'string') {
+            throw new Error(typeof payload?.error === 'string' ? payload.error : `${String(response.status)} ${response.statusText}`.trim())
+          }
+          const images = Array.isArray(payload.images) ? payload.images : []
+          if (images.length === 0) throw new Error('ComfyUI 没有返回图片')
+          const at = Date.now()
+          const created = images.map(image => ({
+            key: `${image.filename}|${image.subfolder}|${String(at)}`,
+            filename: image.filename,
+            subfolder: image.subfolder,
+            type: image.type,
+            recordId: item.id,
+            at,
+            seed: typeof payload.seed === 'number' ? payload.seed : null,
+            lora: preferences.lora === '' ? comfy.lora : preferences.lora,
+            strength: preferences.strength,
+          }))
+          setGallery(previous => ({ items: [...previous.items, ...created], active: created[0].key }))
+          setRun(previous => ({ ...previous, status: 'done', error: '' }))
+          setShowResult(true)
+          setHistoryTick(value => value + 1)
+          loadOutputs()
+        }).catch((error) => {
+          setRun(previous => ({
+            ...previous,
+            status: 'error',
+            error: error instanceof Error ? error.message : String(error),
+          }))
+        })
+      }, [selected, run.status, preferences.edited, preferences.lora, preferences.strength, preferences.trigger, comfy.trigger, comfy.lora, loadOutputs])
+
+      const searchTag = useCallback((tag) => {
+        setPreferences(previous => ({ ...previous, query: tag, tab: 'board' }))
+      }, [])
+
+      const resetFilters = useCallback(() => {
+        setPreferences(previous => ({ ...previous, query: '', rating: 'all' }))
+      }, [])
+
+      const setTab = useCallback((next) => {
+        setPreferences(previous => ({ ...previous, tab: next }))
+      }, [])
+
+      const openRecord = useCallback((id) => {
+        setPreferences(previous => ({ ...previous, selectedId: id, tab: 'board' }))
+      }, [])
+
+      useEffect(() => {
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape' && outputZoom) {
+            event.preventDefault()
+            setOutputZoom(false)
+            return
+          }
+          if (event.key === 'Escape' && zoomed) {
+            event.preventDefault()
+            setZoomed(false)
+            return
+          }
+          if (zoomed || outputZoom || tab !== 'board') return
+          const target = event.target
+          const typing = target instanceof HTMLElement
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+          if (typing || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+          event.preventDefault()
+          step(event.key === 'ArrowLeft' ? -1 : 1)
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => { window.removeEventListener('keydown', onKeyDown, true) }
+      }, [step, tab, zoomed, outputZoom])
+
+      /** Tag counts over the whole table, for the ideas tab. */
+      const tagCounts = useMemo(() => {
+        const counts = new Map()
+        for (const item of records.items) {
+          for (const tag of item.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+        }
+        return [...counts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      }, [records.items])
+
+      const favoriteCount = records.items.reduce(
+        (count, item) => (favorites.has(item.id) ? count + 1 : count), 0,
+      )
+      const index = selected === null ? -1 : shown.findIndex(item => item.id === selected.id)
+      const readAt = records.readAt === null
+        ? ''
+        : new Date(records.readAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+      const notice = records.status === 'loading' && records.items.length === 0
+        ? h('div', { className: 'aw-notice' }, t('loading'))
+        : records.status === 'error'
+          ? h('div', { className: 'aw-notice' },
+            h('span', { className: 'aw-noticeError' }, t('loadFailed', { message: records.error })),
+            h('button', { type: 'button', className: 'aw-button', onClick: refresh }, t('retry')))
+          : shown.length === 0
+            ? h('div', { className: 'aw-empty' },
+              h('span', null, t('empty')),
+              h('button', { type: 'button', className: 'aw-button', onClick: resetFilters }, t('resetFilters')))
+            : null
+
+      const tabButton = (id, label, glyph) => h('button', {
+        key: id,
+        type: 'button',
+        role: 'tab',
+        className: 'aw-tab',
+        'aria-selected': tab === id ? 'true' : 'false',
+        onClick: () => { setTab(id) },
+      }, glyph === undefined ? null : h(glyph, { size: 15 }), h('span', null, label))
+
+      const top = h('div', { className: 'aw-top' },
+        h('div', { className: 'aw-tabs', role: 'tablist', 'aria-label': t('tabLabel') },
+          tabButton('gallery', t('tabGallery'), GridGlyph),
+          tabButton('board', t('tabBoard'), BoardGlyph),
+          tabButton('outputs', t('tabOutputs'), ImageGlyph),
+          tabButton('dataset', t('tabDataset'), LayersGlyph),
+          tabButton('ideas', t('tabIdeas'), SparkGlyph),
+          tabButton('favorites', t('tabFavorites'), StarGlyph)),
+        h('span', { className: 'aw-spacer' }),
+        h('span', { className: 'aw-count' },
+          t('summary', { shown: shown.length, total: records.items.length }),
+          readAt === '' ? null : ` · ${readAt}`),
+        h('button', {
+          type: 'button',
+          className: 'aw-button',
+          onClick: refresh,
+          disabled: records.status === 'loading',
+          title: t('refresh'),
+        }, h(RefreshGlyph, { size: 14 }), h('span', null, t('refresh'))),
+        h('button', {
+          type: 'button',
+          className: 'aw-button',
+          onClick: onClose,
+          title: t('close'),
+        }, h(CloseGlyph, { size: 14 }), h('span', null, t('close'))))
+
+      const toolbar = h('div', { className: 'aw-toolbar' },
+        sources.length > 0 && h('select', {
+          className: 'aw-select aw-sourceSelect',
+          value: preferences.source,
+          'aria-label': t('sourceLabel'),
+          title: t('sourceLabel'),
+          onChange: (event) => {
+            const value = event.target.value
+            setPreferences(previous => ({ ...previous, source: value, selectedId: null }))
+          },
+        }, sources.map(source => h('option', { key: source.id, value: source.id },
+          `${source.label} · ${String(source.count)}`))),
+        h('div', { className: 'aw-search' },
+          h(SearchGlyph, { size: 14 }),
+          h('input', {
+            type: 'search',
+            value: query,
+            placeholder: t('searchPlaceholder'),
+            'aria-label': t('searchLabel'),
+            onChange: (event) => {
+              const value = event.target.value
+              setPreferences(previous => ({ ...previous, query: value }))
+            },
+          }),
+          query !== '' && h('button', {
+            type: 'button',
+            className: 'aw-clear',
+            'aria-label': t('clearSearch'),
+            title: t('clearSearch'),
+            onClick: () => { setPreferences(previous => ({ ...previous, query: '' })) },
+          }, h(CloseGlyph, { size: 12 }))),
+        records.sourceKind !== 'dataset' && h('div', { className: 'aw-chips', role: 'group', 'aria-label': t('ratingLabel') },
+          h('button', {
+            type: 'button',
+            className: 'aw-chip',
+            'aria-pressed': rating === 'all' ? 'true' : 'false',
+            onClick: () => { setPreferences(previous => ({ ...previous, rating: 'all' })) },
+          }, t('ratingAll')),
+          RATING_VALUES.map(value => h('button', {
+            key: value,
+            type: 'button',
+            className: 'aw-chip',
+            'aria-pressed': rating === value ? 'true' : 'false',
+            onClick: () => { setPreferences(previous => ({ ...previous, rating: value })) },
+          }, t(`rating.${value}`)))),
+        h('span', { className: 'aw-spacer' }),
+        h('span', { className: 'aw-count' }, `${t('favoritesOnly')} ${String(favoriteCount)}`))
+
+      const list = notice !== null
+        ? h('div', { className: 'aw-listScroll' }, notice)
+        : h('div', { className: 'aw-rows', role: 'list' }, shown.map(item => h(RecordRow, {
+          key: item.id,
+          item,
+          selected: selected !== null && item.id === selected.id,
+          favorite: favorites.has(item.id),
+          onOpen: openRecord,
+          t,
+        })))
+
+      const side = h('div', { className: 'aw-side' },
+        h('div', { className: 'aw-sideHead' },
+          h('h2', { className: 'aw-sideTitle' }, t('records')),
+          h('span', { className: 'aw-badge' }, String(shown.length)),
+          h('span', { className: 'aw-spacer' })),
+        h('div', { className: 'aw-seg' },
+          h('button', {
+            type: 'button',
+            className: 'aw-segBtn',
+            'aria-pressed': tab === 'favorites' ? 'false' : 'true',
+            onClick: () => { setTab('board') },
+          }, t('recent')),
+          h('button', {
+            type: 'button',
+            className: 'aw-segBtn',
+            'aria-pressed': tab === 'favorites' ? 'true' : 'false',
+            onClick: () => { setTab('favorites') },
+          }, `${t('favoritesOnly')} ${String(favoriteCount)}`)),
+        list)
+
+      const activeResult = gallery.items.find(item => item.key === gallery.active) ?? null
+      const resultImage = activeResult !== null && selected !== null && activeResult.recordId === selected.id
+        ? activeResult
+        : null
+      const resultUrl = resultImage === null
+        ? null
+        : `${ROUTE}/generated?filename=${encodeURIComponent(resultImage.filename)}`
+          + `&subfolder=${encodeURIComponent(resultImage.subfolder)}`
+          + `&type=${encodeURIComponent(resultImage.type)}&v=${String(resultImage.at)}`
+      const stageUrl = selected === null
+        ? null
+        : showResult && resultUrl !== null
+          ? resultUrl
+          : imageUrl(selected)
+
+      const canvas = h('div', { className: 'aw-canvas' },
+        selected === null
+          ? h('div', { className: 'aw-hint' }, h(SparkGlyph, { size: 28 }), h('span', null, t('emptyBoard')))
+          : h('button', {
+            type: 'button',
+            className: 'aw-stage',
+            title: t('openImage'),
+            onClick: () => { setZoomed(true) },
+          }, h('img', { src: stageUrl, alt: selected.file !== '' ? selected.file : selected.id })),
+        selected !== null && resultUrl !== null && h('div', { className: 'aw-canvasTabs' },
+          h('button', {
+            type: 'button',
+            className: 'aw-canvasTab',
+            'aria-pressed': showResult ? 'false' : 'true',
+            onClick: () => { setShowResult(false) },
+          }, t('reference')),
+          h('button', {
+            type: 'button',
+            className: 'aw-canvasTab',
+            'aria-pressed': showResult ? 'true' : 'false',
+            onClick: () => { setShowResult(true) },
+          }, t('generated'))),
+        selected !== null && h('div', { className: 'aw-canvasBar' },
+          h('button', {
+            type: 'button', className: 'aw-iconBtn', title: t('prev'), 'aria-label': t('prev'),
+            onClick: () => { step(-1) },
+          }, h(ChevronGlyph, { size: 16, direction: 'left' })),
+          h('span', { className: 'aw-count' }, `${String(index + 1)}/${String(shown.length)}`),
+          h('button', {
+            type: 'button', className: 'aw-iconBtn', title: t('next'), 'aria-label': t('next'),
+            onClick: () => { step(1) },
+          }, h(ChevronGlyph, { size: 16, direction: 'right' })),
+          h('button', {
+            type: 'button', className: 'aw-iconBtn', title: t('openImage'), 'aria-label': t('openImage'),
+            onClick: () => { setZoomed(true) },
+          }, h(ZoomGlyph, { size: 16 }))),
+        selected !== null && h('div', { className: 'aw-canvasFoot' },
+          h('span', null, selected.file !== '' ? selected.file : selected.id),
+          h('span', { className: 'aw-spacer' }),
+          selected.width !== null && selected.height !== null
+            ? h('span', null, `${String(selected.width)} × ${String(selected.height)}`)
+            : null))
+
+      const sessionResults = selected === null
+        ? []
+        : gallery.items.filter(result => result.recordId === selected.id)
+      const recordedResults = history.items.flatMap(record => (Array.isArray(record.images) ? record.images : []).map(image => ({
+        key: `g${String(record.id)}:${image.filename}`,
+        filename: image.filename,
+        subfolder: image.subfolder,
+        type: 'output',
+        at: Date.parse(record.createdAt) || 0,
+        recordId: record.recordKey,
+        seed: record.seed,
+      })))
+      const seenResults = new Set()
+      const panelResults = sessionResults.slice().reverse().concat(recordedResults).filter((result) => {
+        if (seenResults.has(result.filename)) return false
+        seenResults.add(result.filename)
+        return true
+      }).slice(0, 30)
+
+      const panel = selected === null
+        ? h('aside', { className: 'aw-panel' },
+          h('div', { className: 'aw-panelHead' }, h('h2', { className: 'aw-panelTitle' }, t('prompt'))),
+          h('div', { className: 'aw-hint' }, h('span', null, t('emptyBoard'))))
+        : h(PromptPanel, {
+          item: selected,
+          favorite: favorites.has(selected.id),
+          copied,
+          run,
+          comfy,
+          lora: preferences.lora,
+          strength: preferences.strength,
+          trigger: preferences.trigger,
+          draft: preferences.edited[selected.id] ?? {},
+          results: panelResults,
+          activeKey: gallery.active,
+          onPickResult: (key) => {
+            setGallery((previous) => {
+              if (previous.items.some(item => item.key === key)) return { ...previous, active: key }
+              const found = panelResults.find(item => item.key === key)
+              return found === undefined ? previous : { items: [...previous.items, found], active: key }
+            })
+          },
+          onCopy: handleCopy,
+          onToggleFavorite: toggleFavorite,
+          onSearchTag: searchTag,
+          onGenerate: generate,
+          onLora: (value) => { setPreferences(previous => ({ ...previous, lora: value })) },
+          onStrength: (value) => { setPreferences(previous => ({ ...previous, strength: value })) },
+          onTrigger: (value) => { setPreferences(previous => ({ ...previous, trigger: value })) },
+          onEditPrompt: (value) => {
+            const id = selected.id
+            setPreferences(previous => ({
+              ...previous,
+              edited: { ...previous.edited, [id]: { ...previous.edited[id], prompt: value } },
+            }))
+          },
+          onEditNegative: (value) => {
+            const id = selected.id
+            setPreferences(previous => ({
+              ...previous,
+              edited: { ...previous.edited, [id]: { ...previous.edited[id], negative: value } },
+            }))
+          },
+          onResetEdit: () => {
+            const id = selected.id
+            setPreferences((previous) => {
+              const edited = { ...previous.edited }
+              delete edited[id]
+              return { ...previous, edited }
+            })
+          },
+          t,
+        })
+
+      const grid = h('div', { className: 'aw-gridWrap' },
+        notice !== null
+          ? notice
+          : h('div', { className: 'aw-grid' }, shown.map(item => h(Tile, {
+            key: item.id,
+            item,
+            selected: selected !== null && item.id === selected.id,
+            favorite: favorites.has(item.id),
+            onOpen: openRecord,
+            onToggleFavorite: toggleFavorite,
+            t,
+          }))))
+
+      const ideas = h('div', { className: 'aw-ideas' },
+        h('h2', null, t('ideasTitle')),
+        h('p', null, t('ideasHint')),
+        tagCounts.length === 0
+          ? h('span', { className: 'aw-textEmpty' }, t('noTagsAtAll'))
+          : h('div', { className: 'aw-cloud' }, tagCounts.map(([tag, count]) => h('button', {
+            key: tag,
+            type: 'button',
+            className: 'aw-cloudTag',
+            title: t('searchTag', { tag }),
+            onClick: () => { searchTag(tag) },
+          }, h('span', null, tag), h('b', null, String(count))))))
+
+      const outputUrl = item => `${ROUTE}/generated?filename=${encodeURIComponent(item.filename)}`
+        + `&subfolder=${encodeURIComponent(item.subfolder)}&type=output&v=${encodeURIComponent(item.mtime ?? '')}`
+      const visibleOutputs = outputOnlyCurrent && selected !== null
+        ? outputs.items.filter(item => item.recordId === selected.id)
+        : outputs.items
+
+      const outputGrid = outputs.status === 'loading'
+        ? h('div', { className: 'aw-notice' }, t('loading'))
+        : outputs.status === 'error'
+          ? h('div', { className: 'aw-notice' },
+            h('span', { className: 'aw-noticeError' }, outputs.error),
+            h('button', { type: 'button', className: 'aw-button', onClick: loadOutputs }, t('retry')))
+          : visibleOutputs.length === 0
+            ? h('div', { className: 'aw-empty' }, t('outputEmpty'))
+            : h('div', { className: 'aw-grid' }, visibleOutputs.map((item) => {
+              const key = `${item.dir}/${item.subfolder}/${item.filename}`
+              return h('div', { key, className: 'aw-tile' },
+                h('button', {
+                  type: 'button',
+                  className: 'aw-thumb',
+                  'aria-current': picked !== null && picked.key === key ? 'true' : 'false',
+                  title: item.filename,
+                  onClick: () => { pickOutput(item) },
+                }, h('img', {
+                  src: outputUrl(item),
+                  alt: item.filename,
+                  loading: 'lazy',
+                  decoding: 'async',
+                })),
+                h('div', { className: 'aw-tileId' },
+                  h('span', null, item.recordId === '' ? item.filename : item.recordId)))
+            }))
+
+      const outputMeta = picked === null ? null : picked.meta
+      const outputPanel = h('aside', { className: 'aw-panel', 'aria-label': t('tabOutputs') },
+        h('div', { className: 'aw-panelHead' },
+          h('h2', { className: 'aw-panelTitle' }, t('tabOutputs')),
+          h('span', { className: 'aw-spacer' }),
+          h('span', { className: 'aw-panelKicker' }, picked === null ? '' : picked.item.filename)),
+        picked === null
+          ? h('div', { className: 'aw-hint' }, h('span', null, t('outputPick')))
+          : picked.status === 'loading'
+            ? h('div', { className: 'aw-notice' }, t('loading'))
+            : h(React.Fragment, null,
+              h('button', {
+                type: 'button',
+                className: 'aw-stage',
+                title: t('openOutput'),
+                onClick: () => { setOutputZoom(true) },
+              }, h('img', { src: outputUrl(picked.item), alt: picked.item.filename })),
+              h('div', { className: 'aw-meta' },
+                h('span', null, picked.item.recordId === '' ? picked.item.filename : picked.item.recordId),
+                h('span', null, picked.item.mtime.slice(0, 16).replace('T', ' '))),
+              outputMeta === null
+                ? h('p', { className: 'aw-textEmpty' }, t('noMeta'))
+                : h(React.Fragment, null,
+                  h('div', { className: 'aw-meta' },
+                    outputMeta.lora !== '' ? h('span', null, `${t('loraLabel')}: ${outputMeta.lora}`) : null,
+                    outputMeta.strength !== null ? h('span', null, `${t('strengthLabel')}: ${outputMeta.strength}`) : null,
+                    outputMeta.seed !== null ? h('span', null, `${t('seedLabel')}: ${outputMeta.seed}`) : null,
+                    outputMeta.steps !== null ? h('span', null, `steps: ${String(outputMeta.steps)}`) : null,
+                    outputMeta.sampler !== '' ? h('span', null, outputMeta.sampler) : null,
+                    outputMeta.width !== null && outputMeta.height !== null
+                      ? h('span', null, `${String(outputMeta.width)} × ${String(outputMeta.height)}`)
+                      : null),
+                  h('div', { className: 'aw-field' },
+                    h('div', { className: 'aw-fieldHead' },
+                      h('span', { className: 'aw-label' }, t('prompt')),
+                      h('span', { className: 'aw-spacer' }),
+                      h('button', {
+                        type: 'button',
+                        className: 'aw-button',
+                        disabled: outputMeta.prompt === '',
+                        'data-done': copied === 'output' ? 'true' : 'false',
+                        onClick: () => { handleCopy('output', outputMeta.prompt) },
+                      }, copied === 'output' ? t('copied') : t('copyPrompt'))),
+                    h('textarea', {
+                      className: 'aw-text',
+                      readOnly: true,
+                      spellCheck: false,
+                      value: outputMeta.prompt,
+                      'aria-label': t('prompt'),
+                    })),
+                  h('div', { className: 'aw-field' },
+                    h('div', { className: 'aw-fieldHead' },
+                      h('span', { className: 'aw-label' }, t('negative'))),
+                    h('textarea', {
+                      className: 'aw-text aw-textShort',
+                      readOnly: true,
+                      spellCheck: false,
+                      value: outputMeta.negative,
+                      'aria-label': t('negative'),
+                    })))))
+
+      const outputsView = h('div', { className: 'aw-main' },
+        h('div', { className: 'aw-gridWrap' },
+          h('div', { className: 'aw-sideHead' },
+            h('h2', { className: 'aw-sideTitle' }, t('tabOutputs')),
+            h('span', { className: 'aw-badge' }, t('outputCount', { count: visibleOutputs.length })),
+            h('span', { className: 'aw-spacer' }),
+            h('button', {
+              type: 'button',
+              className: 'aw-chip',
+              'aria-pressed': outputOnlyCurrent ? 'true' : 'false',
+              onClick: () => { setOutputOnlyCurrent(value => !value) },
+            }, t('outputOnlyCurrent'))),
+          outputGrid),
+        outputPanel)
+
+      const datasetRows = dataset.folders.map(folder => h('div', { key: folder.name, className: 'aw-dsGroup' },
+        h('div', { className: 'aw-dsGroupTitle' }, folder.name),
+        folder.versions.map(item => h('button', {
+          key: item.id,
+          type: 'button',
+          className: 'aw-row',
+          'aria-current': version.id === item.id ? 'true' : 'false',
+          onClick: () => { openVersion(item.id) },
+        },
+        h('span', { className: 'aw-rowBody' },
+          h('span', { className: 'aw-rowId' }, item.name),
+          h('span', { className: 'aw-rowMeta' },
+            h('span', null, t('imageCount', { count: item.count }))))))))
+
+      const datasetGrid = version.status === 'loading'
+        ? h('div', { className: 'aw-notice' }, t('datasetLoading'))
+        : version.status === 'error'
+          ? h('div', { className: 'aw-notice' },
+            h('span', { className: 'aw-noticeError' }, version.error))
+          : version.status === 'idle'
+            ? h('div', { className: 'aw-empty' }, t('datasetPick'))
+            : version.items.length === 0
+              ? h('div', { className: 'aw-empty' }, t('datasetEmpty'))
+              : h('div', { className: 'aw-grid' }, version.items.map(item => h('div', {
+                key: item.path,
+                className: 'aw-tile',
+              },
+              h('button', {
+                type: 'button',
+                className: 'aw-thumb',
+                'aria-current': pickedImage !== null && pickedImage.path === item.path ? 'true' : 'false',
+                title: item.name,
+                onClick: () => { setPickedImage(item) },
+              }, h('img', {
+                src: `${ROUTE}/dataset-image?path=${encodeURIComponent(item.path)}`,
+                alt: item.name,
+                loading: 'lazy',
+                decoding: 'async',
+              })),
+              h('div', { className: 'aw-tileId' }, h('span', null, item.name)))))
+
+      const datasetPanel = h('aside', { className: 'aw-panel', 'aria-label': t('captionLabel') },
+        h('div', { className: 'aw-panelHead' },
+          h('h2', { className: 'aw-panelTitle' }, t('datasetTitle')),
+          h('span', { className: 'aw-spacer' }),
+          h('span', { className: 'aw-panelKicker' }, pickedImage === null ? '' : pickedImage.name)),
+        pickedImage === null
+          ? h('div', { className: 'aw-hint' }, h('span', null, t('datasetPick')))
+          : h(React.Fragment, null,
+            h('img', {
+              className: 'aw-datasetImage',
+              src: `${ROUTE}/dataset-image?path=${encodeURIComponent(pickedImage.path)}`,
+              alt: pickedImage.name,
+            }),
+            h('div', { className: 'aw-meta' },
+              h('span', null, version.id),
+              h('span', null, pickedImage.path)),
+            h('div', { className: 'aw-field' },
+              h('div', { className: 'aw-fieldHead' },
+                h('span', { className: 'aw-label' }, t('captionLabel')),
+                h('span', { className: 'aw-spacer' }),
+                h('button', {
+                  type: 'button',
+                  className: 'aw-button',
+                  disabled: pickedImage.caption === '',
+                  'data-done': copied === 'caption' ? 'true' : 'false',
+                  onClick: () => { handleCopy('caption', pickedImage.caption) },
+                }, copied === 'caption' ? t('copied') : t('copyCaption'))),
+              h('textarea', {
+                className: 'aw-text',
+                readOnly: true,
+                spellCheck: false,
+                value: pickedImage.caption === '' ? t('noCaption') : pickedImage.caption,
+                'aria-label': t('captionLabel'),
+              }))))
+
+      const datasetView = h('div', { className: 'aw-main' },
+        h('div', { className: 'aw-side' },
+          h('div', { className: 'aw-sideHead' },
+            h('h2', { className: 'aw-sideTitle' }, t('datasetTitle')),
+            h('span', { className: 'aw-badge' }, dataset.root),
+            h('span', { className: 'aw-spacer' })),
+          h('div', { className: 'aw-rows' },
+            dataset.status === 'loading'
+              ? h('div', { className: 'aw-notice' }, t('datasetLoading'))
+              : dataset.status === 'error'
+                ? h('div', { className: 'aw-notice' },
+                  h('span', { className: 'aw-noticeError' }, t('loadFailed', { message: dataset.root })))
+                : datasetRows)),
+        h('div', { className: 'aw-gridWrap' }, datasetGrid),
+        datasetPanel)
+
+      const body = tab === 'board'
+        ? h('div', { className: 'aw-main' }, side, canvas, panel)
+        : tab === 'outputs'
+          ? outputsView
+          : tab === 'dataset'
+            ? datasetView
+            : tab === 'ideas'
+              ? ideas
+              : grid
+
+      const overlay = zoomed && selected !== null
+        ? h('div', {
+          className: 'aw-lightbox',
+          role: 'dialog',
+          'aria-modal': 'true',
+          onClick: () => { setZoomed(false) },
+        },
+        h('img', { src: stageUrl, alt: selected.file !== '' ? selected.file : selected.id }),
+        h('button', {
+          type: 'button',
+          className: 'aw-lightboxClose',
+          'aria-label': t('closeImage'),
+          title: t('closeImage'),
+          onClick: (event) => { event.stopPropagation(); setZoomed(false) },
+        }, h(CloseGlyph, { size: 18 })))
+        : null
+      const outputOverlay = outputZoom && picked !== null
+        ? h('div', {
+          className: 'aw-lightbox',
+          role: 'dialog',
+          'aria-modal': 'true',
+          onClick: () => { setOutputZoom(false) },
+        },
+        h('img', { src: outputUrl(picked.item), alt: picked.item.filename }),
+        h('button', {
+          type: 'button',
+          className: 'aw-lightboxClose',
+          'aria-label': t('closeImage'),
+          title: t('closeImage'),
+          onClick: (event) => { event.stopPropagation(); setOutputZoom(false) },
+        }, h(CloseGlyph, { size: 18 })))
+        : null
+
+      return h('section', { className: 'aw-page', 'aria-label': t('title') },
+        top,
+        toolbar,
+        body,
+        overlay,
+        outputOverlay)
+    }
+
+    /** The sidebar row's gallery glyph, drawn at the size the sidebar asks for. */
+    function GalleryGlyph({ size }) {
+      const s = typeof size === 'number' && Number.isFinite(size) ? size : 20
+      return h('svg', {
+        width: s, height: s, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('rect', {
+        x: 8.5, y: 8.5, width: 11, height: 11, rx: 2.4,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
+      }),
+      h('path', {
+        d: 'M15.5 5.6H6.9A1.9 1.9 0 0 0 5 7.5v8.6',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round',
+      }))
+    }
+
+    return {
+      inject: ['slots', 'locale', 'layout'],
+      apply(ctx) {
+        const locale = ctx.locale
+        let t = key => key
+        try {
+          ctx.effect(
+            () => locale.register(NS, { en: EN, zh: ZH }),
+            'annerose-workbench: dictionary',
+          )
+          t = locale.bind(NS)
+        } catch (error) {
+          console.warn('annerose-workbench: dictionary registration failed:', error)
+        }
+        ctx.effect(() => {
+          const style = document.createElement('style')
+          style.id = STYLE_ID
+          style.textContent = CSS
+          document.head.appendChild(style)
+          return () => {
+            style.remove()
+          }
+        }, 'annerose-workbench: styles')
+
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: PANEL_ID,
+          locale: NS,
+          inject: () => ({ onClose: () => { ctx.layout.selectPanel(null) } }),
+        }, Workbench))
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          order: 30,
+          locale: NS,
+          label: () => t('panel'),
+        }, GalleryGlyph))
+      },
+    }
+  },
+})

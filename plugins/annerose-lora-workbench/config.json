@@ -1,0 +1,20 @@
+{
+  "comfyUrl": "http://127.0.0.1:8188",
+  "checkpoint": "waiIllustriousSDXL_v170.safetensors",
+  "lora": "annerose_vajra_v1.safetensors",
+  "loraStrength": 0.85,
+  "trigger": "annerose_vajra",
+  "steps": 26,
+  "cfg": 5.5,
+  "sampler": "euler_ancestral",
+  "scheduler": "normal",
+  "timeoutMs": 180000,
+  "negative": "bad quality, worst quality, worst detail, sketch, censor, child, loli, petite, text, watermark",
+  "prefix": "annerose-workbench",
+  "datasetRoot": "D:\\lora-work\\dataset",
+  "dbPath": "D:\\lora-work\\workbench.db",
+  "outputDirs": [
+    "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose-workbench",
+    "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose"
+  ]
+}

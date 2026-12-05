@@ -1,0 +1,1144 @@
+/**
+ * Host half of the Annerose LoRA gallery.
+ *
+ * A browser page cannot open this machine's `file:` images, so the Host reads
+ * the prompt table and streams its source images to the plugin's own page
+ * through two read-only routes under `/annerose-gallery`:
+ *
+ * - `GET /annerose-gallery/items` — the record table, re-read from disk whenever
+ *   the JSON file changes.
+ * - `GET /annerose-gallery/image?id=<record id>` — the image a record owns.
+ *
+ * No path ever comes from the client: an image is addressed by the id it has in
+ * the table, so only files the table names can be read. Nothing is written and
+ * nothing is cached beyond the parsed table. Both routes keep the carrier's
+ * default `required` admission, so only the authenticated Web GUI page (or a
+ * peer on the loopback authority) can read them.
+ *
+ * @module @dsh-local/view-e175104a-dea8-4a4a-a4d5-f6887820fd36
+ */
+import { open, readFile, readdir, stat } from 'node:fs/promises'
+import { basename, extname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
+import { openHistory } from './history.js'
+
+/** Prompt table the gallery shows; the page re-reads it every time it opens. */
+const DATA_FILE = 'D:\\Comfy-Desktop\\comfy-batch\\annerose_prompts.json'
+
+/** Route prefix owned by this plugin. */
+const ROUTE = '/annerose-gallery'
+
+/** Optional settings file next to this package; missing keys fall back to the defaults. */
+const CONFIG_FILE = join(fileURLToPath(new URL('.', import.meta.url)), 'config.json')
+
+/** Local ComfyUI pipeline that samples one record's prompt with its LoRA. */
+const DEFAULT_CONFIG = {
+  comfyUrl: 'http://127.0.0.1:8188',
+  checkpoint: 'waiIllustriousSDXL_v170.safetensors',
+  lora: 'annerose_vajra_v1.safetensors',
+  loraStrength: 0.85,
+  trigger: 'annerose_vajra',
+  steps: 26,
+  cfg: 5.5,
+  sampler: 'euler_ancestral',
+  scheduler: 'normal',
+  timeoutMs: 180000,
+  negative: 'bad quality, worst quality, worst detail, sketch, censor, child, loli, petite, text, watermark',
+  prefix: 'annerose-workbench',
+  datasetRoot: 'D:\\lora-work\\dataset',
+  dbPath: 'D:\\lora-work\\workbench.db',
+  outputDirs: [
+    'D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose-workbench',
+    'D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose',
+  ],
+}
+
+/** Content types the gallery may serve; every record here is a JPEG. */
+const CONTENT_TYPES = new Map([
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.png', 'image/png'],
+  ['.webp', 'image/webp'],
+  ['.gif', 'image/gif'],
+])
+
+/** Image caching: the files never change in place, but revalidate anyway. */
+const IMAGE_CACHE = 'private, max-age=300, must-revalidate'
+
+/** Required service: the HTTP carrier the page loads the images from. */
+export const inject = ['webServer']
+
+/** Parsed table cache, revalidated by the data file's size and mtime. */
+let table
+/** In-flight table read, so concurrent image requests share one parse. */
+let pending
+/** Bumped per registration so a reloaded plugin never writes into an old cache. */
+let generation = 0
+
+/** A value read from one record, normalized for the page. */
+function asText(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+/**
+ * Read and normalize one record from the table.
+ * @param record - one raw entry of the JSON array.
+ * @param index - its position, used as a fallback id.
+ * @returns the normalized entry, or undefined when it has no usable source.
+ */
+function toEntry(record, index) {
+  if (record === null || typeof record !== 'object') return undefined
+  const source = asText(record.source)
+  if (source === '') return undefined
+  const id = asText(record.id) !== '' ? asText(record.id) : `record-${String(index + 1)}`
+  return {
+    id,
+    file: asText(record.file) !== '' ? asText(record.file) : basename(source),
+    source,
+    rating: asText(record.rating),
+    tags: Array.isArray(record.tags) ? record.tags.filter(tag => typeof tag === 'string') : [],
+    prompt: asText(record.prompt),
+    negative: asText(record.negative),
+    width: Number.isFinite(record.width) ? record.width : null,
+    height: Number.isFinite(record.height) ? record.height : null,
+  }
+}
+
+/**
+ * Load the table, read from disk when the file changed since the last read.
+ * @param origin - generation guard captured at request start.
+ * @returns the table entries, keyed by record id.
+ */
+async function loadTable(origin) {
+  const info = await stat(DATA_FILE)
+  const key = `${String(info.size)}:${String(info.mtimeMs)}`
+  if (table !== undefined && table.key === key && table.generation === origin) return table
+  if (pending !== undefined && pending.key === key && pending.generation === origin) return pending.promise
+  const promise = (async () => {
+    const raw = await readFile(DATA_FILE, 'utf8')
+    const parsed = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw)
+    if (!Array.isArray(parsed)) throw new Error('the prompt table must contain a JSON array')
+    const entries = []
+    const byId = new Map()
+    for (const [index, record] of parsed.entries()) {
+      const entry = toEntry(record, index)
+      if (entry === undefined || byId.has(entry.id)) continue
+      entries.push(entry)
+      byId.set(entry.id, entry)
+    }
+    const next = { key, generation: origin, readAt: info.mtime.toISOString(), entries, byId }
+    if (origin === generation) table = next
+    return next
+  })()
+  pending = { key, generation: origin, promise }
+  try {
+    return await promise
+  } finally {
+    if (pending !== undefined && pending.promise === promise) pending = undefined
+  }
+}
+
+/** A plain-text HTTP failure for the page to report. */
+function failure(status, message) {
+  return new Response(`${message}\n`, {
+    status,
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+  })
+}
+
+/**
+ * Answer the record table.
+ * @returns the JSON table, with each entry's own image URL.
+ */
+async function respondItems(request, origin) {
+  const source = new URL(request.url).searchParams.get('source') ?? 'table'
+  if (source.startsWith('dataset:')) {
+    const id = source.slice('dataset:'.length)
+    const target = await datasetPath(id)
+    if (target === undefined) return failure(400, 'path escapes the dataset root')
+    const paths = []
+    await collectImages(target, '', paths, 3)
+    const items = []
+    for (const [index, relative] of paths.entries()) {
+      let caption = ''
+      try {
+        caption = await readFile(join(target, relative.replace(/\.(png|jpe?g|webp)$/iu, '') + '.txt'), 'utf8')
+      } catch {
+        caption = ''
+      }
+      const size = await readImageSize(join(target, relative))
+      items.push({
+        id: `${id}/${relative}`,
+        file: relative.split('/').pop() ?? relative,
+        source: join(target, relative),
+        rating: '',
+        tags: [],
+        prompt: caption.trim(),
+        negative: '',
+        width: size?.width ?? null,
+        height: size?.height ?? null,
+        imageUrl: `${ROUTE}/dataset-image?path=${encodeURIComponent(`${id}/${relative}`)}`,
+        index,
+      })
+    }
+    if (items.length === 0) return failure(404, 'this dataset has no image')
+    return jsonReply({
+      dataFile: target,
+      readAt: new Date().toISOString(),
+      count: items.length,
+      source: { kind: 'dataset', id, label: id },
+      items,
+    })
+  }
+  const loaded = await loadTable(origin)
+  const body = JSON.stringify({
+    dataFile: DATA_FILE,
+    readAt: loaded.readAt,
+    count: loaded.entries.length,
+    source: { kind: 'table', id: 'table', label: basename(DATA_FILE) },
+    items: loaded.entries.map(entry => ({
+      ...entry,
+      imageUrl: `${ROUTE}/image?id=${encodeURIComponent(entry.id)}`,
+    })),
+  })
+  return new Response(body, {
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  })
+}
+
+/**
+ * Answer one record's image bytes.
+ * @param request - the read; its `id` query selects the record.
+ * @returns the image, a 304 for a matching ETag, or a failure the page can show.
+ */
+async function respondImage(request, origin) {
+  const id = new URL(request.url).searchParams.get('id')
+  if (id === null || id === '') return failure(400, 'missing id')
+  const loaded = await loadTable(origin)
+  const entry = loaded.byId.get(id)
+  if (entry === undefined) return failure(404, 'unknown record')
+  const info = await stat(entry.source)
+  const etag = `"${String(info.size)}-${String(Math.round(info.mtimeMs))}"`
+  if (request.headers.get('if-none-match') === etag) {
+    return new Response(null, { status: 304, headers: { etag, 'cache-control': IMAGE_CACHE } })
+  }
+  const bytes = await readFile(entry.source)
+  const type = CONTENT_TYPES.get(extname(entry.source).toLowerCase()) ?? 'application/octet-stream'
+  return new Response(bytes, {
+    headers: {
+      'content-type': type,
+      'content-length': String(bytes.byteLength),
+      'cache-control': IMAGE_CACHE,
+      etag,
+    },
+  })
+}
+
+/**
+ * Read the optional worker settings, falling back to the bundled defaults.
+ * @returns the effective configuration.
+ */
+async function readConfig() {
+  try {
+    const raw = await readFile(CONFIG_FILE, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed !== null && typeof parsed === 'object') return { ...DEFAULT_CONFIG, ...parsed }
+  } catch {
+    // No config file: the defaults describe the local ComfyUI install.
+  }
+  return DEFAULT_CONFIG
+}
+
+/** Opened history store; null when the database could not be opened. */
+let store
+/** In-flight first open, so concurrent callers share one database handle. */
+let storeInit
+/** Whether the on-disk outputs were already imported into the history. */
+let backfilled = false
+
+/**
+ * Open the history database once per plugin lifetime.
+ * @returns the store, or null when SQLite could not be opened.
+ */
+async function ensureStore() {
+  if (store !== undefined) return store
+  if (storeInit === undefined) {
+    storeInit = (async () => {
+      const config = await readConfig()
+      try {
+        store = openHistory(config.dbPath)
+      } catch (error) {
+        console.warn('annerose-gallery: history database unavailable:', error)
+        store = null
+      }
+      return store
+    })()
+  }
+  return storeInit
+}
+
+/** The output root basename one ComfyUI subfolder belongs to. */
+function imageDir(config, subfolder) {
+  const first = String(subfolder ?? '').split(/[\\/]/u)[0]
+  const match = config.outputDirs.find(root => basename(root) === first)
+  return basename(match ?? config.outputDirs[0] ?? '')
+}
+
+/** Wait between two ComfyUI history polls. */
+function sleep(ms) {
+  return new Promise(resolve => { setTimeout(resolve, ms) })
+}
+
+/**
+ * Scale a requested frame to roughly one megapixel, keeping its aspect ratio:
+ * the record's own pixel size is a caption size, not a sampling size.
+ * @param width - the record width.
+ * @param height - the record height.
+ * @returns the snapped sampling frame.
+ */
+function frameSize(width, height) {
+  const w = Number.isFinite(width) && width > 0 ? width : 1024
+  const h = Number.isFinite(height) && height > 0 ? height : 1024
+  const scale = Math.sqrt(1048576 / (w * h))
+  const snap = value => Math.max(512, Math.min(1536, Math.round(value / 64) * 64))
+  return { width: snap(w * scale), height: snap(h * scale) }
+}
+
+/**
+ * Build the API-format graph that samples one prompt with the configured LoRA.
+ * @param config - worker settings.
+ * @param input - the record's prompt and requested frame.
+ * @returns the graph posted to ComfyUI.
+ */
+function buildWorkflow(config, input) {
+  const seed = Number.isFinite(input.seed)
+    ? Math.trunc(input.seed)
+    : Math.floor(Math.random() * 2147483647)
+  const lora = typeof input.lora === 'string' && input.lora !== '' ? input.lora : config.lora
+  const strength = Number.isFinite(input.strength) && input.strength > 0 && input.strength <= 2
+    ? input.strength
+    : config.loraStrength
+  const trigger = typeof input.trigger === 'string' ? input.trigger.trim() : config.trigger
+  const basePrompt = typeof input.prompt === 'string' ? input.prompt : ''
+  const positive = trigger !== '' && !basePrompt.toLowerCase().includes(trigger.toLowerCase())
+    ? `${trigger}, ${basePrompt}`
+    : basePrompt
+  const negative = typeof input.negative === 'string' && input.negative !== ''
+    ? input.negative
+    : config.negative
+  const label = String(input.id ?? 'record').replace(/[^a-z0-9._-]+/giu, '-').slice(0, 80)
+  const tags = `${config.prefix}/${new Date().toISOString().slice(0, 10)}/${label}`
+  const frame = frameSize(input.width, input.height)
+  return {
+    seed,
+    graph: {
+      4: {
+        class_type: 'CheckpointLoaderSimple',
+        _meta: { title: 'checkpoint' },
+        inputs: { ckpt_name: config.checkpoint },
+      },
+      20: {
+        class_type: 'LoraLoader',
+        _meta: { title: 'Annerose LoRA' },
+        inputs: {
+          lora_name: lora,
+          strength_model: strength,
+          strength_clip: strength,
+          model: ['4', 0],
+          clip: ['4', 1],
+        },
+      },
+      10: {
+        class_type: 'CLIPTextEncode',
+        _meta: { title: 'positive' },
+        inputs: { text: positive, clip: ['20', 1] },
+      },
+      11: {
+        class_type: 'CLIPTextEncode',
+        _meta: { title: 'negative' },
+        inputs: { text: negative, clip: ['20', 1] },
+      },
+      5: {
+        class_type: 'EmptyLatentImage',
+        _meta: { title: 'latent' },
+        inputs: { width: frame.width, height: frame.height, batch_size: 1 },
+      },
+      3: {
+        class_type: 'KSampler',
+        _meta: { title: 'sampler' },
+        inputs: {
+          seed,
+          steps: config.steps,
+          cfg: config.cfg,
+          sampler_name: config.sampler,
+          scheduler: config.scheduler,
+          denoise: 1,
+          model: ['20', 0],
+          positive: ['10', 0],
+          negative: ['11', 0],
+          latent_image: ['5', 0],
+        },
+      },
+      8: {
+        class_type: 'VAEDecode',
+        _meta: { title: 'decode' },
+        inputs: { samples: ['3', 0], vae: ['4', 2] },
+      },
+      9: {
+        class_type: 'SaveImage',
+        _meta: { title: 'save' },
+        inputs: { filename_prefix: tags, images: ['8', 0] },
+      },
+    },
+  }
+}
+
+/** JSON reply helper. */
+function jsonReply(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  })
+}
+
+/**
+ * Report whether the local ComfyUI accepts work.
+ * @returns reachability plus the configured model names.
+ */
+async function respondStatus() {
+  const config = await readConfig()
+  const controller = new AbortController()
+  const timer = setTimeout(() => { controller.abort() }, 2500)
+  let reachable = false
+  let loras = []
+  try {
+    const response = await fetch(`${config.comfyUrl}/object_info/LoraLoader`, { signal: controller.signal })
+    reachable = response.ok
+    if (reachable) {
+      const info = await response.json()
+      const names = info?.LoraLoader?.input?.required?.lora_name?.[0]
+      loras = Array.isArray(names) ? names.filter(name => typeof name === 'string') : []
+    }
+  } catch {
+    reachable = false
+  } finally {
+    clearTimeout(timer)
+  }
+  return jsonReply({
+    reachable,
+    comfyUrl: config.comfyUrl,
+    checkpoint: config.checkpoint,
+    lora: config.lora,
+    loraStrength: config.loraStrength,
+    trigger: config.trigger,
+    steps: config.steps,
+    loras,
+  })
+}
+
+/**
+ * Poll ComfyUI until the queued prompt produced images.
+ * @param config - worker settings.
+ * @param promptId - the ComfyUI prompt id.
+ * @returns the produced image list.
+ */
+async function waitForImages(config, promptId) {
+  const deadline = Date.now() + config.timeoutMs
+  while (Date.now() < deadline) {
+    const response = await fetch(`${config.comfyUrl}/history/${encodeURIComponent(promptId)}`)
+    if (response.ok) {
+      const history = await response.json()
+      const entry = history === null || typeof history !== 'object' ? undefined : history[promptId]
+      const outputs = entry === undefined ? undefined : entry.outputs
+      if (outputs !== undefined && outputs !== null && typeof outputs === 'object') {
+        const images = []
+        for (const output of Object.values(outputs)) {
+          if (!Array.isArray(output?.images)) continue
+          for (const image of output.images) {
+            if (typeof image?.filename !== 'string') continue
+            images.push({
+              filename: image.filename,
+              subfolder: typeof image.subfolder === 'string' ? image.subfolder : '',
+              type: typeof image.type === 'string' ? image.type : 'output',
+            })
+          }
+        }
+        if (images.length > 0) return images
+        if (entry.status?.completed === true) throw new Error('ComfyUI 跑完了但没有返回图片')
+      }
+    }
+    await sleep(800)
+  }
+  throw new Error('等待 ComfyUI 生成超时')
+}
+
+/**
+ * Queue one prompt with the configured LoRA and answer the produced images.
+ * @param request - the POST carrying the record's prompt and frame.
+ * @returns the image list, or a readable failure.
+ */
+async function runGeneration(input) {
+  const config = await readConfig()
+  if (input === null || typeof input !== 'object' || typeof input.prompt !== 'string' || input.prompt === '') {
+    return { status: 400, body: { error: 'missing prompt' } }
+  }
+  const { seed, graph } = buildWorkflow(config, input)
+  const startedAt = Date.now()
+  const history = await ensureStore()
+  let historyId = null
+  if (history !== null) {
+    try {
+      historyId = history.start({
+        recordKey: typeof input.id === 'string' ? input.id : null,
+        sourceId: typeof input.source === 'string' ? input.source : null,
+        prompt: input.prompt,
+        negative: typeof input.negative === 'string' ? input.negative : '',
+        lora: graph['20'].inputs.lora_name,
+        strength: graph['20'].inputs.strength_model,
+        trigger: typeof input.trigger === 'string' ? input.trigger : null,
+        seed,
+        steps: config.steps,
+        cfg: config.cfg,
+        sampler: config.sampler,
+        scheduler: config.scheduler,
+        width: graph['5'].inputs.width,
+        height: graph['5'].inputs.height,
+      })
+    } catch (error) {
+      console.warn('annerose-gallery: could not record the run:', error)
+    }
+  }
+  let response
+  try {
+    response = await fetch(`${config.comfyUrl}/prompt`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: graph, client_id: randomUUID() }),
+    })
+  } catch {
+    if (history !== null && historyId !== null) history.fail(historyId, 'comfy unreachable', Date.now() - startedAt)
+    return { status: 503, body: { error: `连不上 ComfyUI（${config.comfyUrl}），请先启动 ComfyUI。` } }
+  }
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    if (history !== null && historyId !== null) {
+      history.fail(historyId, `ComfyUI rejected (${String(response.status)})`, Date.now() - startedAt)
+    }
+    return {
+      status: 502,
+      body: { error: `ComfyUI 拒绝了请求 (${String(response.status)})${detail === '' ? '' : `：${detail.slice(0, 300)}`}` },
+    }
+  }
+  const queued = await response.json()
+  const promptId = typeof queued?.prompt_id === 'string' ? queued.prompt_id : ''
+  if (promptId === '') {
+    if (history !== null && historyId !== null) history.fail(historyId, 'no prompt_id', Date.now() - startedAt)
+    return { status: 502, body: { error: 'ComfyUI 没有返回 prompt_id' } }
+  }
+  try {
+    const images = await waitForImages(config, promptId)
+    if (history !== null && historyId !== null) {
+      const rows = []
+      for (const image of images) {
+        const dir = imageDir(config, image.subfolder)
+        const root = config.outputDirs.find(candidate => basename(candidate) === dir) ?? config.outputDirs[0]
+        let bytes = null
+        try {
+          bytes = (await stat(join(root, image.subfolder ?? '', image.filename))).size
+        } catch {
+          bytes = null
+        }
+        rows.push({ dir, subfolder: image.subfolder ?? '', filename: image.filename, bytes })
+      }
+      history.finish(historyId, {
+        seed,
+        comfyPromptId: promptId,
+        images: rows,
+        durationMs: Date.now() - startedAt,
+      })
+    }
+    return { status: 200, body: { ok: true, promptId, seed, images } }
+  } catch (error) {
+    if (history !== null && historyId !== null) history.fail(historyId, error, Date.now() - startedAt)
+    return { status: 504, body: { error: error instanceof Error ? error.message : String(error) } }
+  }
+}
+
+/**
+ * Answer the Fetch-shaped generate read (GET is refused by the carrier).
+ * @param request - the read; its JSON body carries the record's prompt.
+ * @returns the JSON response.
+ */
+async function respondGenerate(request) {
+  let input
+  try {
+    input = await request.json()
+  } catch {
+    return failure(400, 'invalid JSON body')
+  }
+  const result = await runGeneration(input)
+  return jsonReply(result.body, result.status)
+}
+
+/** Write one JSON response on a raw Node response. */
+function writeJson(res, status, body) {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  })
+  res.end(JSON.stringify(body))
+}
+
+/**
+ * Raw handler for `POST /annerose-gallery/generate`: resources answer only GET
+ * and HEAD, so the generation request takes the exact-path handler seat.
+ * @param req - the POST carrying the record's prompt and frame.
+ * @param res - the response to write the JSON result on.
+ */
+async function handleGenerate(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let input
+  try {
+    input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const result = await runGeneration(input)
+  writeJson(res, result.status, result.body)
+}
+
+/**
+ * Stream one generated image back from ComfyUI's view route.
+ * @param request - the read; its query names the ComfyUI output file.
+ * @returns the image bytes.
+ */
+async function respondGenerated(request) {
+  const params = new URL(request.url).searchParams
+  const filename = params.get('filename') ?? ''
+  const subfolder = params.get('subfolder') ?? ''
+  const type = params.get('type') ?? 'output'
+  if (filename === '') return failure(400, 'missing filename')
+  const config = await readConfig()
+  const target = new URL('/view', config.comfyUrl)
+  target.searchParams.set('filename', filename)
+  target.searchParams.set('subfolder', subfolder)
+  target.searchParams.set('type', type)
+  const response = await fetch(target)
+  if (!response.ok) return failure(404, 'generated image not found')
+  const bytes = await response.arrayBuffer()
+  return new Response(bytes, {
+    headers: {
+      'content-type': response.headers.get('content-type') ?? 'image/png',
+      'cache-control': 'no-store',
+    },
+  })
+}
+
+/**
+ * Walk one output root and collect the images it holds.
+ * @param root - absolute output directory.
+ * @param prefix - relative path accumulated so far.
+ * @param out - collected entries.
+ * @param depth - remaining recursion depth.
+ */
+async function walkOutputs(root, prefix, out, depth) {
+  if (depth <= 0) return
+  let entries
+  try {
+    entries = await readdir(join(root, prefix), { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    const relative = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    if (entry.isDirectory()) {
+      await walkOutputs(root, relative, out, depth - 1)
+      continue
+    }
+    if (!/\.(png|jpe?g|webp)$/iu.test(entry.name)) continue
+    try {
+      const info = await stat(join(root, relative))
+      out.push({ subfolder: prefix, filename: entry.name, mtimeMs: info.mtimeMs, bytes: info.size })
+    } catch {
+      // Skip a file deleted between listing and stat.
+    }
+  }
+}
+
+/**
+ * List every generated image under the configured output roots.
+ * @returns the flattened, newest-first output list.
+ */
+async function respondOutputs() {
+  const config = await readConfig()
+  const items = []
+  for (const root of config.outputDirs) {
+    const found = []
+    await walkOutputs(root, '', found, 4)
+    for (const entry of found) {
+      items.push({
+        dir: basename(root),
+        subfolder: entry.subfolder,
+        filename: entry.filename,
+        mtime: new Date(entry.mtimeMs).toISOString(),
+        bytes: entry.bytes,
+        recordId: (/^([^/]+?)_\d+_/u.exec(entry.filename) ?? [])[1] ?? '',
+      })
+    }
+  }
+  items.sort((left, right) => right.mtime.localeCompare(left.mtime))
+  return jsonReply({ count: items.length, items: items.slice(0, 400) })
+}
+
+/**
+ * Read the PNG text chunks this file carries.
+ * @param buffer - the whole file.
+ * @returns a map from chunk keyword to text.
+ */
+function pngTextChunks(buffer) {
+  const map = new Map()
+  let offset = 8
+  while (offset + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset)
+    const type = buffer.toString('ascii', offset + 4, offset + 8)
+    if (offset + 12 + length > buffer.length) break
+    const data = buffer.subarray(offset + 8, offset + 8 + length)
+    if (type === 'tEXt') {
+      const zero = data.indexOf(0)
+      if (zero > 0) map.set(data.toString('latin1', 0, zero), data.toString('latin1', zero + 1))
+    } else if (type === 'iTXt') {
+      const zero = data.indexOf(0)
+      if (zero > 0) {
+        const keyword = data.toString('latin1', 0, zero)
+        const rest = data.subarray(zero + 1)
+        const compression = rest[0] ?? 0
+        const language = rest.subarray(2).indexOf(0)
+        if (compression === 0 && language >= 0) {
+          const afterLanguage = rest.subarray(2 + language + 1)
+          const translated = afterLanguage.indexOf(0)
+          if (translated >= 0) map.set(keyword, afterLanguage.subarray(translated + 1).toString('utf8'))
+        }
+      }
+    }
+    offset += 12 + length
+  }
+  return map
+}
+
+/**
+ * Describe one ComfyUI prompt graph in the terms the panel shows.
+ * @param text - the PNG "prompt" chunk, an API-format graph.
+ * @returns the sampling settings, or null when the JSON is unusable.
+ */
+function describeWorkflow(text) {
+  let graph
+  try {
+    graph = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (graph === null || typeof graph !== 'object') return null
+  const nodes = Object.values(graph)
+  const find = type => nodes.find(node => node !== null && typeof node === 'object' && node.class_type === type)
+  const textOf = (link) => {
+    if (!Array.isArray(link)) return ''
+    const node = graph[link[0]]
+    return typeof node?.inputs?.text === 'string' ? node.inputs.text : ''
+  }
+  const sampler = find('KSampler') ?? find('KSamplerAdvanced')
+  const lora = find('LoraLoader')
+  const latent = find('EmptyLatentImage')
+  const inputs = sampler?.inputs ?? {}
+  return {
+    prompt: textOf(inputs.positive),
+    negative: textOf(inputs.negative),
+    lora: typeof lora?.inputs?.lora_name === 'string' ? lora.inputs.lora_name : '',
+    strength: Number.isFinite(lora?.inputs?.strength_model) ? lora.inputs.strength_model : null,
+    seed: Number.isFinite(inputs.seed) ? inputs.seed : (Number.isFinite(inputs.noise_seed) ? inputs.noise_seed : null),
+    steps: Number.isFinite(inputs.steps) ? inputs.steps : null,
+    cfg: Number.isFinite(inputs.cfg) ? inputs.cfg : null,
+    sampler: typeof inputs.sampler_name === 'string' ? inputs.sampler_name : '',
+    width: Number.isFinite(latent?.inputs?.width) ? latent.inputs.width : null,
+    height: Number.isFinite(latent?.inputs?.height) ? latent.inputs.height : null,
+  }
+}
+
+/**
+ * Answer one output's embedded sampling metadata.
+ * @param request - the read; `dir`, `subfolder` and `filename` locate the file.
+ * @returns the parsed metadata, or null when the file carries none.
+ */
+async function respondOutputMeta(request) {
+  const params = new URL(request.url).searchParams
+  const dir = params.get('dir') ?? ''
+  const subfolder = params.get('subfolder') ?? ''
+  const filename = params.get('filename') ?? ''
+  if (filename === '') return failure(400, 'missing filename')
+  const config = await readConfig()
+  const root = config.outputDirs.find(candidate => basename(candidate) === dir)
+  if (root === undefined) return failure(404, 'unknown output directory')
+  const base = resolve(root)
+  const target = resolve(base, subfolder, filename)
+  if (!target.startsWith(base)) return failure(400, 'path escapes the output directory')
+  let buffer
+  try {
+    buffer = await readFile(target)
+  } catch {
+    return failure(404, 'output not found')
+  }
+  const text = pngTextChunks(buffer).get('prompt')
+  if (text === undefined) return jsonReply({ meta: null })
+  return jsonReply({ meta: describeWorkflow(text) })
+}
+
+/**
+ * Count the image files below one directory.
+ * @param dir - absolute directory.
+ * @param depth - remaining recursion depth.
+ * @returns the image count.
+ */
+async function countImages(dir, depth = 3) {
+  if (depth <= 0) return 0
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let count = 0
+  for (const entry of entries) {
+    if (entry.isDirectory()) count += await countImages(join(dir, entry.name), depth - 1)
+    else if (/\.(png|jpe?g|webp)$/iu.test(entry.name)) count += 1
+  }
+  return count
+}
+
+/**
+ * Read a PNG's pixel size from its IHDR header without loading the image.
+ * @param path - absolute image path.
+ * @returns `{ width, height }` for a PNG, or undefined otherwise.
+ */
+async function readImageSize(path) {
+  let handle
+  try {
+    handle = await open(path, 'r')
+    const header = Buffer.alloc(24)
+    await handle.read(header, 0, 24, 0)
+    if (header.toString('ascii', 1, 4) !== 'PNG') return undefined
+    return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) }
+  } catch {
+    return undefined
+  } finally {
+    if (handle !== undefined) await handle.close()
+  }
+}
+
+/**
+ * Collect image files below one directory with their relative paths.
+ * @param dir - absolute directory.
+ * @param prefix - relative path accumulated so far.
+ * @param out - collected relative paths.
+ * @param depth - remaining recursion depth.
+ */
+async function collectImages(dir, prefix, out, depth = 3) {
+  if (depth <= 0 || out.length >= 900) return
+  let entries
+  try {
+    entries = await readdir(join(dir, prefix), { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    const relative = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    if (entry.isDirectory()) {
+      await collectImages(dir, relative, out, depth - 1)
+      continue
+    }
+    if (/\.(png|jpe?g|webp)$/iu.test(entry.name)) out.push(relative)
+    if (out.length >= 900) return
+  }
+}
+
+/**
+ * Resolve a client-supplied dataset path inside the configured root.
+ * @param id - relative path.
+ * @returns the absolute path, or undefined when it escapes the root.
+ */
+async function datasetPath(id) {
+  const config = await readConfig()
+  const base = resolve(config.datasetRoot)
+  const target = resolve(base, id)
+  if (target !== base && !target.startsWith(base + '\\') && !target.startsWith(base + '/')) return undefined
+  return target
+}
+
+/**
+ * Answer the dataset tree: every model folder with its image-bearing versions.
+ * @returns `{ root, folders: [{ name, versions: [{ id, name, count }] }] }`.
+ */
+async function buildDatasetTree(config) {
+  const root = config.datasetRoot
+  const folders = []
+  let top
+  try {
+    top = await readdir(root, { withFileTypes: true })
+  } catch {
+    return { root, folders: [] }
+  }
+  for (const folder of top) {
+    if (!folder.isDirectory()) continue
+    let children
+    try {
+      children = await readdir(join(root, folder.name), { withFileTypes: true })
+    } catch {
+      continue
+    }
+    const versions = []
+    for (const child of children) {
+      if (!child.isDirectory()) continue
+      const count = await countImages(join(root, folder.name, child.name))
+      if (count > 0) versions.push({ id: `${folder.name}/${child.name}`, name: child.name, count })
+    }
+    if (versions.length === 0) {
+      const count = await countImages(join(root, folder.name))
+      if (count > 0) versions.push({ id: folder.name, name: folder.name, count })
+    }
+    if (versions.length > 0) folders.push({ name: folder.name, versions })
+  }
+  return { root, folders }
+}
+
+/**
+ * Answer the dataset tree over HTTP.
+ * @returns `{ root, folders }`.
+ */
+async function respondDataset() {
+  const config = await readConfig()
+  return jsonReply(await buildDatasetTree(config))
+}
+
+/**
+ * Answer the workbench's selectable sources: the prompt table and every
+ * dataset version that carries captions.
+ * @param origin - generation guard for the table cache.
+ * @returns `{ sources: [{ id, kind, label, count }] }`.
+ */
+async function respondSources(origin) {
+  const config = await readConfig()
+  const tree = await buildDatasetTree(config)
+  const loaded = await loadTable(origin)
+  const sources = [{
+    id: 'table',
+    kind: 'table',
+    label: basename(DATA_FILE),
+    count: loaded.entries.length,
+  }]
+  for (const folder of tree.folders) {
+    for (const version of folder.versions) {
+      sources.push({
+        id: `dataset:${version.id}`,
+        kind: 'dataset',
+        label: `${folder.name}/${version.name}`,
+        count: version.count,
+      })
+    }
+  }
+  return jsonReply({ sources })
+}
+
+/**
+ * Answer one dataset version's images and their captions.
+ * @param request - the read; `path` names the version inside the root.
+ * @returns `{ id, count, items }` with each item's caption beside it.
+ */
+async function respondDatasetItems(request) {
+  const id = new URL(request.url).searchParams.get('path') ?? ''
+  if (id === '') return failure(400, 'missing path')
+  const target = await datasetPath(id)
+  if (target === undefined) return failure(400, 'path escapes the dataset root')
+  const paths = []
+  await collectImages(target, '', paths, 3)
+  const items = []
+  for (const relative of paths) {
+    const base = relative.replace(/\.(png|jpe?g|webp)$/iu, '')
+    let caption = ''
+    try {
+      caption = await readFile(join(target, `${base}.txt`), 'utf8')
+    } catch {
+      caption = ''
+    }
+    const parts = relative.split('/')
+    items.push({
+      path: `${id}/${relative}`,
+      name: parts[parts.length - 1],
+      caption,
+    })
+  }
+  items.sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }))
+  return jsonReply({ id, count: items.length, items })
+}
+
+/**
+ * Stream one dataset image.
+ * @param request - the read; `path` names the file inside the root.
+ * @returns the image bytes.
+ */
+async function respondDatasetImage(request) {
+  const id = new URL(request.url).searchParams.get('path') ?? ''
+  if (id === '') return failure(400, 'missing path')
+  const target = await datasetPath(id)
+  if (target === undefined) return failure(400, 'path escapes the dataset root')
+  let bytes
+  try {
+    bytes = await readFile(target)
+  } catch {
+    return failure(404, 'image not found')
+  }
+  const type = CONTENT_TYPES.get(extname(target).toLowerCase()) ?? 'application/octet-stream'
+  return new Response(bytes, {
+    headers: { 'content-type': type, 'cache-control': 'private, max-age=300' },
+  })
+}
+
+/**
+ * Import output files that already existed into the history, once per run.
+ * A file already recorded is left untouched; a PNG without a prompt chunk is
+ * still imported, with the run details left empty.
+ */
+async function backfillHistory() {
+  if (backfilled) return
+  backfilled = true
+  const history = await ensureStore()
+  if (history === null) return
+  const config = await readConfig()
+  for (const root of config.outputDirs) {
+    const dir = basename(root)
+    const found = []
+    await walkOutputs(root, '', found, 4)
+    for (const entry of found) {
+      if (history.hasImage(dir, entry.subfolder, entry.filename)) continue
+      const createdAt = new Date(entry.mtimeMs).toISOString()
+      let meta = null
+      try {
+        const buffer = await readFile(join(root, entry.subfolder, entry.filename))
+        const text = pngTextChunks(buffer).get('prompt')
+        meta = text === undefined ? null : describeWorkflow(text)
+      } catch {
+        meta = null
+      }
+      try {
+        history.importGeneration({
+          recordKey: (/^([^/]+?)_\d+_/u.exec(entry.filename) ?? [])[1] ?? null,
+          prompt: meta?.prompt ?? '',
+          negative: meta?.negative ?? '',
+          lora: meta?.lora ?? '',
+          strength: meta?.strength ?? null,
+          seed: meta?.seed ?? null,
+          steps: meta?.steps ?? null,
+          cfg: meta?.cfg ?? null,
+          sampler: meta?.sampler ?? '',
+          width: meta?.width ?? null,
+          height: meta?.height ?? null,
+        }, {
+          dir,
+          subfolder: entry.subfolder,
+          filename: entry.filename,
+          bytes: entry.bytes,
+          width: meta?.width ?? null,
+          height: meta?.height ?? null,
+        }, createdAt)
+      } catch (error) {
+        console.warn('annerose-gallery: could not import an output:', error)
+      }
+    }
+  }
+}
+
+/**
+ * Answer recorded generations for one record (or the newest overall).
+ * @param request - the read; `record` and `limit` shape the answer.
+ * @returns `{ count, total, records }`.
+ */
+async function respondHistory(request) {
+  const params = new URL(request.url).searchParams
+  const record = params.get('record')
+  const requested = Number(params.get('limit') ?? 30)
+  const limit = Math.min(100, Math.max(1, Number.isFinite(requested) ? Math.trunc(requested) : 30))
+  const history = await ensureStore()
+  if (history === null) return jsonReply({ count: 0, total: 0, records: [] })
+  const records = history.list(record, limit)
+  return jsonReply({ count: records.length, total: history.count(), records })
+}
+
+/**
+ * Dispatch one read-only gallery route.
+ * @param request - the incoming request.
+ * @param origin - generation guard for the table cache.
+ * @returns the response.
+ */
+async function respond(request, origin) {
+  const path = new URL(request.url).pathname
+  if (path === `${ROUTE}/items`) return respondItems(request, origin)
+  if (path === `${ROUTE}/sources`) return respondSources(origin)
+  if (path === `${ROUTE}/image`) return respondImage(request, origin)
+  if (path === `${ROUTE}/status`) return respondStatus()
+  if (path === `${ROUTE}/outputs`) return respondOutputs()
+  if (path === `${ROUTE}/output-meta`) return respondOutputMeta(request)
+  if (path === `${ROUTE}/history`) return respondHistory(request)
+  if (path === `${ROUTE}/dataset`) return respondDataset()
+  if (path === `${ROUTE}/dataset-items`) return respondDatasetItems(request)
+  if (path === `${ROUTE}/dataset-image`) return respondDatasetImage(request)
+  if (path === `${ROUTE}/generate` && request.method === 'POST') return respondGenerate(request)
+  if (path === `${ROUTE}/generated`) return respondGenerated(request)
+  return failure(404, 'not found')
+}
+
+/**
+ * Register the gallery's read-only routes for this plugin's lifetime.
+ * @param ctx - the plugin's Host context.
+ */
+export function apply(ctx) {
+  const own = ++generation
+  if (table !== undefined && table.generation !== own) table = undefined
+  ctx.effect(() => {
+    void backfillHistory().catch((error) => {
+      ctx.logger.warn(`annerose-gallery: history backfill failed: ${String(error)}`)
+    })
+    return () => {
+      if (store !== undefined && store !== null) store.close()
+      store = undefined
+      storeInit = undefined
+      backfilled = false
+    }
+  }, 'annerose-gallery: generation history')
+  const resource = async (request) => {
+    try {
+      return await respond(request, own)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      ctx.logger.warn(`annerose-gallery: ${message}`)
+      const status = message.includes('ENOENT') ? 404 : 500
+      return failure(status, message)
+    }
+  }
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/generate`,
+      handler: handleGenerate,
+    }),
+    'annerose-gallery: generation handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({ kind: 'prefix', path: ROUTE, resource }),
+    'annerose-gallery: read-only table and image routes',
+  )
+}

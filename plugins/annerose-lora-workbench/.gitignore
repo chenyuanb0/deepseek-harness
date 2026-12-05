@@ -1,0 +1,6 @@
+﻿# runtime data (never code)
+workbench.db
+workbench.db-wal
+workbench.db-shm
+*.log
+node_modules/
