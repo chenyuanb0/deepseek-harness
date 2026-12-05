@@ -725,9 +725,9 @@ window.__ModuleLoader__.load({
     function readStory() {
       try {
         const raw = window.localStorage.getItem(STORY_KEY)
-        if (raw === null) return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [] }
+        if (raw === null) return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
         const parsed = JSON.parse(raw)
-        if (parsed === null || typeof parsed !== 'object') return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [] }
+        if (parsed === null || typeof parsed !== 'object') return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
         return {
           title: typeof parsed.title === 'string' ? parsed.title : '',
           prefix: typeof parsed.prefix === 'string' ? parsed.prefix : '',
@@ -736,9 +736,12 @@ window.__ModuleLoader__.load({
           shots: Number.isFinite(parsed.shots) ? parsed.shots : 6,
           text: typeof parsed.text === 'string' ? parsed.text : '',
           scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
+          lora: typeof parsed.lora === 'string' ? parsed.lora : '',
+          strength: Number.isFinite(parsed.strength) ? parsed.strength : null,
+          trigger: typeof parsed.trigger === 'string' ? parsed.trigger : null,
         }
       } catch {
-        return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [] }
+        return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
       }
     }
 
@@ -1681,9 +1684,31 @@ window.__ModuleLoader__.load({
         })
       }, [preferences.lora, preferences.strength, preferences.trigger, comfy.trigger, loadOutputs])
 
+      /** Effective LoRA settings for the storyboard: its own, else the workbench's. */
+      const storyLora = story.lora === ''
+        ? (preferences.lora === '' ? comfy.lora : preferences.lora)
+        : story.lora
+      const storyStrength = typeof story.strength === 'number' ? story.strength : preferences.strength
+      const storyTrigger = story.trigger === null || story.trigger === undefined
+        ? (preferences.trigger === null ? comfy.trigger : preferences.trigger)
+        : story.trigger
+      const currentStoryLora = comfy.loras.includes(storyLora)
+        ? storyLora
+        : (comfy.loras.includes(comfy.lora) ? comfy.lora : (comfy.loras[0] ?? storyLora))
+
+      /** One prompt from one script line, with trigger and shared prefix. */
+      const buildScenePrompt = useCallback((line) => {
+        const derived = sceneToPrompt(line)
+        const parts = []
+        const trigger = typeof storyTrigger === 'string' ? storyTrigger.trim() : ''
+        if (trigger !== '' && !derived.toLowerCase().includes(trigger.toLowerCase())) parts.push(trigger)
+        if (story.prefix.trim() !== '') parts.push(story.prefix.trim())
+        if (derived !== '') parts.push(derived)
+        return parts.join(', ')
+      }, [storyTrigger, story.prefix])
+
       /** Sample one storyboard line and return its scene patch. */
       const sampleScene = useCallback(async (scene, index) => {
-        const lora = preferences.lora === '' ? comfy.lora : preferences.lora
         try {
           const response = await fetch(`${ROUTE}/generate`, {
             method: 'POST',
@@ -1695,9 +1720,9 @@ window.__ModuleLoader__.load({
               negative: '',
               width: 832,
               height: 1216,
-              lora,
-              strength: preferences.strength,
-              trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
+              lora: currentStoryLora,
+              strength: storyStrength,
+              trigger: storyTrigger,
               count: 1,
             }),
           })
@@ -1724,7 +1749,7 @@ window.__ModuleLoader__.load({
         } catch (error) {
           return { ...scene, status: 'error', error: error instanceof Error ? error.message : String(error) }
         }
-      }, [preferences.lora, preferences.strength, preferences.trigger, comfy.lora, comfy.trigger])
+      }, [currentStoryLora, storyStrength, storyTrigger])
 
       const runStory = useCallback(async () => {
         if (storyRunning) return
@@ -1733,7 +1758,7 @@ window.__ModuleLoader__.load({
         const scenes = lines.map((line, index) => ({
           index,
           source: line,
-          prompt: [story.prefix.trim(), sceneToPrompt(line)].filter(part => part !== '').join(', '),
+          prompt: buildScenePrompt(line),
           status: 'idle',
           filename: '',
           subfolder: '',
@@ -1749,7 +1774,7 @@ window.__ModuleLoader__.load({
           setStoryProgress(index + 1)
         }
         setStoryRunning(false)
-      }, [story.text, story.prefix, storyRunning, sampleScene])
+      }, [story.text, storyRunning, sampleScene, buildScenePrompt])
 
       /** Re-derive the prompt list from the script without generating. */
       const parseStory = useCallback(() => {
@@ -1757,7 +1782,7 @@ window.__ModuleLoader__.load({
         const scenes = lines.map((line, index) => ({
           index,
           source: line,
-          prompt: [story.prefix.trim(), sceneToPrompt(line)].filter(part => part !== '').join(', '),
+          prompt: buildScenePrompt(line),
           status: 'idle',
           filename: '',
           subfolder: '',
@@ -1765,7 +1790,7 @@ window.__ModuleLoader__.load({
           seed: null,
         }))
         setStory(previous => ({ ...previous, scenes }))
-      }, [story.text, story.prefix])
+      }, [story.text, buildScenePrompt])
 
       /** Edit one derived prompt by hand. */
       const setScenePrompt = useCallback((index, value) => {
@@ -1799,7 +1824,7 @@ window.__ModuleLoader__.load({
           const scenes = Array.isArray(payload.scenes) ? payload.scenes.map((scene, index) => ({
             index,
             source: typeof scene.zh === 'string' ? scene.zh : '',
-            prompt: [story.prefix.trim(), scene.prompt].filter(part => part !== '').join(', '),
+            prompt: buildScenePrompt(scene.prompt),
             status: 'idle',
             filename: '',
             subfolder: '',
@@ -1820,7 +1845,7 @@ window.__ModuleLoader__.load({
         } finally {
           setStoryBusy(false)
         }
-      }, [story.theme, story.keywords, story.shots, story.prefix, storyBusy, storyRunning])
+      }, [story.theme, story.keywords, story.shots, storyBusy, storyRunning, buildScenePrompt])
 
       const regenerateScene = useCallback(async (index) => {
         if (storyRunning) return
@@ -2655,6 +2680,41 @@ window.__ModuleLoader__.load({
             onChange: (event) => {
               const value = event.target.value
               setStory(previous => ({ ...previous, prefix: value }))
+            },
+          }),
+          comfy.loras.length > 0 ? h('select', {
+            className: 'aw-select aw-sourceSelect',
+            value: currentStoryLora,
+            'aria-label': t('loraLabel'),
+            onChange: (event) => {
+              const value = event.target.value
+              setStory(previous => ({ ...previous, lora: value }))
+            },
+          }, comfy.loras.map(name => h('option', { key: name, value: name }, name))) : null,
+          h('div', { className: 'aw-range' },
+            h('span', { className: 'aw-label' }, t('strengthLabel')),
+            h('input', {
+              type: 'range',
+              min: 0.2,
+              max: 1.4,
+              step: 0.05,
+              value: storyStrength,
+              'aria-label': t('strengthLabel'),
+              onChange: (event) => {
+                const value = Number(event.target.value)
+                setStory(previous => ({ ...previous, strength: value }))
+              },
+            }),
+            h('span', { className: 'aw-rangeValue' }, storyStrength.toFixed(2))),
+          h('input', {
+            className: 'aw-input',
+            type: 'text',
+            value: storyTrigger,
+            placeholder: t('triggerPlaceholder'),
+            'aria-label': t('triggerLabel'),
+            onChange: (event) => {
+              const value = event.target.value
+              setStory(previous => ({ ...previous, trigger: value }))
             },
           }),
           h('div', { className: 'aw-storyChips' },
