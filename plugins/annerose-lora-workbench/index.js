@@ -17,7 +17,7 @@
  *
  * @module @dsh-local/view-e175104a-dea8-4a4a-a4d5-f6887820fd36
  */
-import { open, readFile, readdir, stat } from 'node:fs/promises'
+import { open, readFile, readdir, stat, unlink } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -651,12 +651,30 @@ async function handleHistoryDelete(req, res) {
     writeJson(res, 503, { error: 'history unavailable' })
     return
   }
-  const removed = history.remove(Math.trunc(id))
-  if (removed === 0) {
+  const result = history.remove(Math.trunc(id))
+  if (result.removed === 0) {
     writeJson(res, 404, { error: 'not found' })
     return
   }
-  writeJson(res, 200, { ok: true, removed })
+  const config = await readConfig()
+  let deletedFiles = 0
+  for (const image of result.images) {
+    const root = config.outputDirs.find(candidate => basename(candidate) === image.dir)
+    if (root === undefined) continue
+    let relative = String(image.subfolder ?? '').replace(/\\/gu, '/')
+    if (relative === image.dir) relative = ''
+    else if (relative.startsWith(`${image.dir}/`)) relative = relative.slice(image.dir.length + 1)
+    const base = resolve(root)
+    const target = resolve(base, relative, image.filename)
+    if (target !== base && !target.startsWith(`${base}\\`) && !target.startsWith(`${base}/`)) continue
+    try {
+      await unlink(target)
+      deletedFiles += 1
+    } catch {
+      // A file already gone is not a failure: the history row is what we own.
+    }
+  }
+  writeJson(res, 200, { ok: true, removed: result.removed, files: deletedFiles })
 }
 
 /**

@@ -265,7 +265,13 @@ export function openHistory(file) {
      * @returns the number of removed runs.
      */
     remove(id) {
-      return Number(deleteGeneration.run(id).changes)
+      const images = listImages.all(id).map(image => ({
+        dir: image.dir,
+        subfolder: image.subfolder,
+        filename: image.filename,
+      }))
+      const removed = Number(deleteGeneration.run(id).changes)
+      return { removed, images }
     },
     /** Whether one generation id exists. */
     has(id) {

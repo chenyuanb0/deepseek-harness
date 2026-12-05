@@ -57,11 +57,11 @@ window.__ModuleLoader__.load({
 .aw-select{box-sizing:border-box;width:100%;height:30px;padding:0 8px;border:0;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;outline:none}
 .aw-input{box-sizing:border-box;width:100%;height:30px;padding:0 9px;border:0;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;outline:none}
 .aw-input::placeholder{color:var(--dsw-alias-label-secondary)}
-.aw-results{display:flex;gap:6px;overflow-x:auto;padding:6px 0 2px}
-.aw-resultThumb{flex:none;width:58px;height:58px;padding:0;border:0;border-radius:7px;overflow:hidden;background:var(--dsw-alias-bg-layer-2);cursor:pointer;outline:0}
+.aw-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:6px;max-height:170px;overflow-y:auto;padding:6px 2px 2px}
+.aw-resultThumb{width:100%;aspect-ratio:1/1;padding:0;border:0;border-radius:7px;overflow:hidden;background:var(--dsw-alias-bg-layer-2);cursor:pointer;outline:0}
 .aw-resultThumb img{display:block;width:100%;height:100%;object-fit:cover}
 .aw-resultThumb[aria-current="true"]{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary)}
-.aw-resultItem{position:relative;flex:none}
+.aw-resultItem{position:relative}
 .aw-resultDelete{position:absolute;top:-5px;right:-5px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;border-radius:50%;background:rgba(20,22,28,.92);color:#fff;cursor:pointer;opacity:0;transition:opacity .12s ease;box-shadow:0 0 0 1px rgba(255,255,255,.28)}
 .aw-resultItem:hover .aw-resultDelete,.aw-resultDelete:focus-visible{opacity:1}
 .aw-outputDelete{top:6px;right:38px;opacity:0}
@@ -130,8 +130,8 @@ window.__ModuleLoader__.load({
 .aw-dot[data-rating="questionable"]{background:#e59a5a}
 .aw-dot[data-rating="explicit"]{background:#e06a6a}
 .aw-canvas{flex:1;min-width:0;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--dsw-alias-bg-base)}
-.aw-stage{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:0;border:0;background:transparent;padding:0;cursor:zoom-in}
-.aw-stage img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.aw-stage{display:inline-flex;align-items:center;justify-content:center;max-width:100%;max-height:100%;border:0;background:transparent;padding:0;cursor:zoom-in}
+.aw-stage img{display:block;max-width:100%;max-height:calc(100vh - 230px);object-fit:contain;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
 .aw-canvasBar{position:absolute;top:12px;right:12px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--dsw-alias-bg-layer-2);box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-iconBtn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .aw-iconBtn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
@@ -907,7 +907,7 @@ window.__ModuleLoader__.load({
               : comfy.status !== 'ready'
                 ? t('loading')
                 : comfy.reachable
-                  ? t('comfyReady', { lora: comfy.lora })
+                  ? t('comfyReady', { lora: currentLora })
                   : t('comfyOffline', { url: comfy.comfyUrl === '' ? '127.0.0.1:8188' : comfy.comfyUrl }))),
           h('button', {
             type: 'button',
@@ -1326,18 +1326,10 @@ window.__ModuleLoader__.load({
       }, [])
 
       /**
-       * Drop one recorded run from the history. The PNG stays on disk; only the
-       * database row (and its thumbnails) disappear.
+       * Drop one recorded run from the history and delete its image files.
        */
       const deleteResult = useCallback((result) => {
         if (result.generationId === undefined) return
-        let confirmed = true
-        try {
-          confirmed = window.confirm(t('deleteRecordConfirm'))
-        } catch {
-          confirmed = true
-        }
-        if (!confirmed) return
         fetch(`${ROUTE}/history-delete`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -1644,7 +1636,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'aw-stage',
             title: t('openImage'),
-            onClick: () => { setZoomed(true) },
+            onClick: openViewer,
           }, h('img', { src: stageUrl, alt: selected.file !== '' ? selected.file : selected.id })),
         selected !== null && resultUrl !== null && h('div', { className: 'aw-canvasTabs' },
           h('button', {
@@ -1808,13 +1800,6 @@ window.__ModuleLoader__.load({
 
       const deleteOutput = useCallback((item) => {
         if (item.generationId === undefined) return
-        let confirmed = true
-        try {
-          confirmed = window.confirm(t('deleteRecordConfirm'))
-        } catch {
-          confirmed = true
-        }
-        if (!confirmed) return
         fetch(`${ROUTE}/history-delete`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -1824,19 +1809,12 @@ window.__ModuleLoader__.load({
           loadOutputs()
           setHistoryTick(value => value + 1)
         }).catch(() => {})
-      }, [t, loadOutputs])
+      }, [loadOutputs])
 
       const deleteBulkOutputs = useCallback(() => {
         const targets = outputs.items.filter(item =>
           bulkKeys.includes(outputKeyOf(item)) && item.generationId !== undefined)
         if (targets.length === 0) return
-        let confirmed = true
-        try {
-          confirmed = window.confirm(t('bulkDeleteConfirm', { count: targets.length }))
-        } catch {
-          confirmed = true
-        }
-        if (!confirmed) return
         Promise.all(targets.map(item => fetch(`${ROUTE}/history-delete`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -1847,7 +1825,7 @@ window.__ModuleLoader__.load({
           loadOutputs()
           setHistoryTick(value => value + 1)
         })
-      }, [outputs.items, bulkKeys, t, loadOutputs])
+      }, [outputs.items, bulkKeys, loadOutputs])
 
       const outputGrid = outputs.status === 'loading'
         ? h(LoadingBar, { label: t('loadingRecords', { label: t('tabOutputs') }) })
@@ -2139,7 +2117,7 @@ window.__ModuleLoader__.load({
               }, t('compareStart')),
               h('span', { className: 'aw-genStatus' },
                 comfy.reachable
-                  ? t('comfyReady', { lora: comfy.lora })
+                  ? t('comfyReady', { lora: preferences.lora === '' ? comfy.lora : preferences.lora })
                   : t('comfyOffline', { url: comfy.comfyUrl === '' ? '127.0.0.1:8188' : comfy.comfyUrl })))))
 
       const datasetView = h('div', { className: 'aw-main' },
