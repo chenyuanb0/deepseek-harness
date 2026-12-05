@@ -69,6 +69,12 @@ window.__ModuleLoader__.load({
 .aw-viewerNav[data-side="left"]{left:18px}
 .aw-viewerNav[data-side="right"]{right:18px}
 .aw-viewerFoot{position:absolute;left:0;right:0;bottom:16px;display:flex;align-items:center;gap:12px;padding:0 24px;color:#fff;font-size:12px;pointer-events:none}
+.aw-loading{flex:none;display:flex;align-items:center;gap:10px;padding:4px 20px 10px;color:var(--dsw-alias-label-secondary);font-size:12px}
+.aw-loadingTrack{position:relative;flex:1;height:4px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l1)}
+.aw-loadingFill{position:absolute;top:0;bottom:0;width:38%;border-radius:999px;background:linear-gradient(90deg,rgba(77,107,254,0),#4d6bfe,rgba(77,107,254,0));animation:aw-slide 1.1s ease-in-out infinite}
+@keyframes aw-slide{0%{left:-40%}100%{left:100%}}
+.aw-loadingDot{flex:none;width:7px;height:7px;border-radius:50%;background:#4d6bfe;animation:aw-pulse 1s ease-in-out infinite}
+@keyframes aw-pulse{0%,100%{opacity:.35}50%{opacity:1}}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -256,6 +262,7 @@ window.__ModuleLoader__.load({
       imageCount: '{count} images',
       noCaption: '(no caption file)',
       sourceLabel: 'Source',
+      loadingRecords: 'Reading {label}…',
       sessionResults: 'Generations',
       deleteRecord: 'Delete record',
       deleteRecordConfirm: 'Remove this run from the history? The image file stays on disk.',
@@ -347,6 +354,7 @@ window.__ModuleLoader__.load({
       imageCount: '{count} 张',
       noCaption: '（没有 caption 文件）',
       sourceLabel: '数据源',
+      loadingRecords: '正在读取 {label}…',
       sessionResults: '生成记录',
       deleteRecord: '删除记录',
       deleteRecordConfirm: '从历史里移除这条生成记录？图片文件会保留。',
@@ -582,6 +590,14 @@ window.__ModuleLoader__.load({
       h('rect', { x: 2.8, y: 3.6, width: 14.4, height: 12.8, rx: 2, stroke: 'currentColor', strokeWidth: 1.5 }),
       h('circle', { cx: 7.2, cy: 8, r: 1.4, stroke: 'currentColor', strokeWidth: 1.3 }),
       h('path', { d: 'm3.4 14.6 4.2-4.2 3 3 2.2-2.2 4.4 4.4', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    /** An unmistakable loading bar: dot, sliding track and a label. */
+    function LoadingBar({ label }) {
+      return h('div', { className: 'aw-loading', role: 'status', 'aria-live': 'polite' },
+        h('span', { className: 'aw-loadingDot' }),
+        h('div', { className: 'aw-loadingTrack' }, h('div', { className: 'aw-loadingFill' })),
+        h('span', null, label))
     }
 
     function LayersGlyph({ size }) {
@@ -861,7 +877,7 @@ window.__ModuleLoader__.load({
         if (request.current !== null) request.current.abort()
         const controller = new AbortController()
         request.current = controller
-        setRecords(previous => ({ ...previous, status: 'loading', error: '' }))
+        setRecords(previous => ({ ...previous, status: 'loading', error: '', items: [] }))
         fetch(`${ROUTE}/items?source=${encodeURIComponent(preferences.source)}`, {
           signal: controller.signal,
           cache: 'no-store',
@@ -1261,8 +1277,8 @@ window.__ModuleLoader__.load({
         ? ''
         : new Date(records.readAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-      const notice = records.status === 'loading' && records.items.length === 0
-        ? h('div', { className: 'aw-notice' }, t('loading'))
+      const notice = records.status === 'loading'
+        ? null
         : records.status === 'error'
           ? h('div', { className: 'aw-notice' },
             h('span', { className: 'aw-noticeError' }, t('loadFailed', { message: records.error })),
@@ -1592,7 +1608,7 @@ window.__ModuleLoader__.load({
         : outputs.items
 
       const outputGrid = outputs.status === 'loading'
-        ? h('div', { className: 'aw-notice' }, t('loading'))
+        ? h(LoadingBar, { label: t('loadingRecords', { label: t('tabOutputs') }) })
         : outputs.status === 'error'
           ? h('div', { className: 'aw-notice' },
             h('span', { className: 'aw-noticeError' }, outputs.error),
@@ -1709,7 +1725,7 @@ window.__ModuleLoader__.load({
             h('span', null, t('imageCount', { count: item.count }))))))))
 
       const datasetGrid = version.status === 'loading'
-        ? h('div', { className: 'aw-notice' }, t('datasetLoading'))
+        ? h(LoadingBar, { label: t('loadingRecords', { label: version.id }) })
         : version.status === 'error'
           ? h('div', { className: 'aw-notice' },
             h('span', { className: 'aw-noticeError' }, version.error))
@@ -1796,6 +1812,11 @@ window.__ModuleLoader__.load({
               ? ideas
               : grid
 
+      const activeSource = sources.find(source => source.id === preferences.source) ?? null
+      const recordsLoading = records.status === 'loading'
+        ? h(LoadingBar, { label: t('loadingRecords', { label: activeSource === null ? t('records') : activeSource.label }) })
+        : null
+
       const overlay = zoomed && selected !== null
         ? h('div', {
           className: 'aw-lightbox',
@@ -1871,6 +1892,7 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'aw-page', 'aria-label': t('title') },
         top,
         toolbar,
+        recordsLoading,
         body,
         overlay,
         outputOverlay,
