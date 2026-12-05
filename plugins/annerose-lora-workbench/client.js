@@ -112,6 +112,68 @@ window.__ModuleLoader__.load({
         .filter(part => part !== '')
         .join('，')
     }
+
+    /**
+     * Chinese scene words mapped to tags, so a plain-language script line can
+     * become a usable prompt without leaving the page.
+     */
+    const SCENE_ZH = {
+      '海边': 'beach, ocean', '沙滩': 'beach', '海边': 'beach, ocean',
+      '夜晚': 'night', '深夜': 'night', '白天': 'day', '清晨': 'morning',
+      '黄昏': 'sunset', '日落': 'sunset', '阳光': 'sunlight', '阴天': 'cloudy',
+      '室内': 'indoors', '室外': 'outdoors', '卧室': 'bedroom', '客厅': 'living_room',
+      '浴室': 'bathroom', '厨房': 'kitchen', '教室': 'classroom', '办公室': 'office',
+      '床': 'bed', '窗': 'window', '沙发': 'sofa', '镜子': 'mirror', '浴缸': 'bathtub',
+      '森林': 'forest', '花园': 'garden', '街道': 'street', '城市': 'city',
+      '雨中': 'rain', '下雨': 'rain', '雪': 'snow', '雾': 'fog',
+      '微笑': 'smile', '笑': 'smile', '脸红': 'blush', '害羞': 'blush',
+      '生气': 'angry', '悲伤': 'sad', '惊讶': 'surprised', '无表情': 'expressionless',
+      '回眸': 'looking_back', '回头看': 'looking_back', '看镜头': 'looking_at_viewer',
+      '闭眼': 'closed_eyes', '低头': 'looking_down', '抬头': 'looking_up',
+      '站': 'standing', '坐着': 'sitting', '坐': 'sitting', '躺': 'lying',
+      '趴': 'on_stomach', '跪': 'kneeling', '蹲': 'squatting',
+      '拥抱': 'hug', '接吻': 'kiss', '牵手': 'holding_hands',
+      '长发': 'long_hair', '短发': 'short_hair', '马尾': 'ponytail',
+      '裙': 'skirt', '连衣裙': 'dress', '比基尼': 'bikini', '泳装': 'swimsuit',
+      '内衣': 'underwear', '胸罩': 'bra', '内裤': 'panties', '丝袜': 'stockings',
+      '吊袜带': 'garter_belt', '高跟鞋': 'high_heels', '校服': 'school_uniform',
+      '特写': 'close-up', '全身': 'full_body', '半身': 'upper_body',
+      '背影': 'from_behind', '侧脸': 'profile', '俯视': 'from_above', '仰视': 'from_below',
+    }
+
+    /**
+     * Turn one script line into prompt tags.
+     *
+     * An explicit `|` (or `=>`) wins: everything after it is the prompt. A line
+     * that is already English tags is kept as is. Otherwise the Chinese scene
+     * words are mapped and any leftover English tags are appended.
+     *
+     * @param line - one script line.
+     * @returns the derived English prompt text.
+     */
+    function sceneToPrompt(line) {
+      const source = line.trim()
+      if (source === '') return ''
+      const explicit = source.includes('|') ? source.split('|').slice(1).join('|')
+        : source.includes('=>') ? source.split('=>').slice(1).join('=>')
+          : null
+      if (explicit !== null) return explicit.trim()
+      const hasEnglishTags = /[a-z][a-z0-9_]*\s*(,|$)/iu.test(source) && !/[\u4e00-\u9fa5]/u.test(source)
+      if (hasEnglishTags) return source
+      const tags = []
+      for (const [word, mapped] of Object.entries(SCENE_ZH)) {
+        if (source.includes(word)) tags.push(mapped)
+      }
+      const leftover = source
+        .replace(/[\u4e00-\u9fa5]/gu, ' ')
+        .replace(/[^a-zA-Z0-9_, ]/gu, ' ')
+        .split(',')
+        .map(part => part.trim())
+        .filter(part => part !== '')
+      const unique = [...new Set([...tags, ...leftover])]
+      if (unique.length === 0) return source
+      return unique.join(', ')
+    }
     /** Tabs of the workbench, in display order. */
     const TABS = ['gallery', 'board', 'outputs', 'dataset', 'story', 'ideas', 'favorites']
 
@@ -194,6 +256,8 @@ window.__ModuleLoader__.load({
 .aw-scenePrompt{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-primary);max-height:64px;overflow:auto;overflow-wrap:anywhere}
 .aw-sceneZh{margin:0;font-size:11px;line-height:1.6;color:var(--dsw-alias-label-secondary);max-height:54px;overflow:auto}
 .aw-sceneActions{display:flex;justify-content:flex-end}
+.aw-sceneSource{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);max-height:48px;overflow:auto;overflow-wrap:anywhere}
+.aw-scenePromptEdit{min-height:70px;max-height:130px;font-size:11px;line-height:1.55;padding:6px 7px}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -399,7 +463,7 @@ window.__ModuleLoader__.load({
       tabStory: 'Storyboard',
       storyTitle: 'Title',
       storyScript: 'Script',
-      storyHint: 'One shot per line — each line becomes a prompt',
+      storyHint: 'One shot per line. Chinese scene words are mapped to tags; use "|" to write the English prompt yourself.',
       storyGenerate: 'Generate all scenes',
       storyGenerating: 'Generating {done}/{total}',
       storyBoard: 'Storyboard',
@@ -407,6 +471,8 @@ window.__ModuleLoader__.load({
       sceneEmpty: 'Not generated',
       sceneFailed: 'Failed',
       sceneAgain: 'Regenerate',
+      storyPrefix: 'Shared prefix (character / style)',
+      storyParse: 'Build prompts',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -523,7 +589,7 @@ window.__ModuleLoader__.load({
       tabStory: '剧本',
       storyTitle: '标题',
       storyScript: '剧本',
-      storyHint: '一行一幕，每行就是一句提示词',
+      storyHint: '一行一幕。中文场景词会自动转成标签；也可以用「|」直接写英文提示词。',
       storyGenerate: '生成全部',
       storyGenerating: '生成中 {done}/{total}',
       storyBoard: '分镜',
@@ -531,6 +597,8 @@ window.__ModuleLoader__.load({
       sceneEmpty: '未生成',
       sceneFailed: '失败',
       sceneAgain: '重生成',
+      storyPrefix: '统一前缀（角色 / 风格）',
+      storyParse: '解析提示词',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -639,16 +707,17 @@ window.__ModuleLoader__.load({
     function readStory() {
       try {
         const raw = window.localStorage.getItem(STORY_KEY)
-        if (raw === null) return { title: '', text: '', scenes: [] }
+        if (raw === null) return { title: '', prefix: '', text: '', scenes: [] }
         const parsed = JSON.parse(raw)
-        if (parsed === null || typeof parsed !== 'object') return { title: '', text: '', scenes: [] }
+        if (parsed === null || typeof parsed !== 'object') return { title: '', prefix: '', text: '', scenes: [] }
         return {
           title: typeof parsed.title === 'string' ? parsed.title : '',
+          prefix: typeof parsed.prefix === 'string' ? parsed.prefix : '',
           text: typeof parsed.text === 'string' ? parsed.text : '',
           scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
         }
       } catch {
-        return { title: '', text: '', scenes: [] }
+        return { title: '', prefix: '', text: '', scenes: [] }
       }
     }
 
@@ -1640,7 +1709,8 @@ window.__ModuleLoader__.load({
         if (lines.length === 0) return
         const scenes = lines.map((line, index) => ({
           index,
-          prompt: line,
+          source: line,
+          prompt: [story.prefix.trim(), sceneToPrompt(line)].filter(part => part !== '').join(', '),
           status: 'idle',
           filename: '',
           subfolder: '',
@@ -1656,7 +1726,31 @@ window.__ModuleLoader__.load({
           setStoryProgress(index + 1)
         }
         setStoryRunning(false)
-      }, [story.text, storyRunning, sampleScene])
+      }, [story.text, story.prefix, storyRunning, sampleScene])
+
+      /** Re-derive the prompt list from the script without generating. */
+      const parseStory = useCallback(() => {
+        const lines = story.text.split('\n').map(line => line.trim()).filter(line => line !== '')
+        const scenes = lines.map((line, index) => ({
+          index,
+          source: line,
+          prompt: [story.prefix.trim(), sceneToPrompt(line)].filter(part => part !== '').join(', '),
+          status: 'idle',
+          filename: '',
+          subfolder: '',
+          type: 'output',
+          seed: null,
+        }))
+        setStory(previous => ({ ...previous, scenes }))
+      }, [story.text, story.prefix])
+
+      /** Edit one derived prompt by hand. */
+      const setScenePrompt = useCallback((index, value) => {
+        setStory(previous => ({
+          ...previous,
+          scenes: previous.scenes.map((scene, at) => (at === index ? { ...scene, prompt: value } : scene)),
+        }))
+      }, [])
 
       const regenerateScene = useCallback(async (index) => {
         if (storyRunning) return
@@ -2439,7 +2533,14 @@ window.__ModuleLoader__.load({
           }, h('img', { src: outputImageUrl(scene), alt: scene.prompt, loading: 'lazy' }))
           : h('div', { className: 'aw-sceneImage aw-sceneEmpty' },
             scene.status === 'error' ? (scene.error ?? t('sceneFailed')) : t('sceneEmpty')),
-        h('p', { className: 'aw-scenePrompt' }, scene.prompt),
+        scene.source === undefined || scene.source === '' ? null : h('p', { className: 'aw-sceneSource' }, scene.source),
+        h('textarea', {
+          className: 'aw-text aw-scenePromptEdit',
+          value: scene.prompt,
+          spellCheck: false,
+          'aria-label': t('prompt'),
+          onChange: (event) => { setScenePrompt(index, event.target.value) },
+        }),
         h('p', { className: 'aw-sceneZh' }, translatePrompt(scene.prompt)),
         h('div', { className: 'aw-sceneActions' },
           h('button', {
@@ -2464,6 +2565,17 @@ window.__ModuleLoader__.load({
               setStory(previous => ({ ...previous, title: value }))
             },
           }),
+          h('input', {
+            className: 'aw-input',
+            type: 'text',
+            value: story.prefix,
+            placeholder: t('storyPrefix'),
+            'aria-label': t('storyPrefix'),
+            onChange: (event) => {
+              const value = event.target.value
+              setStory(previous => ({ ...previous, prefix: value }))
+            },
+          }),
           h('textarea', {
             className: 'aw-text aw-storyText',
             value: story.text,
@@ -2475,6 +2587,12 @@ window.__ModuleLoader__.load({
             },
           }),
           h('div', { className: 'aw-storyActions' },
+            h('button', {
+              type: 'button',
+              className: 'aw-button',
+              disabled: storyRunning || story.text.trim() === '',
+              onClick: parseStory,
+            }, t('storyParse')),
             h('button', {
               type: 'button',
               className: 'aw-button aw-buttonPrimary',

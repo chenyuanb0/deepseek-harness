@@ -88,11 +88,22 @@ Under the prompt, **Chinese gloss (中文对照)** renders the English tags in
 Chinese with a local tag dictionary. It is a reading aid only — the prompt sent
 to ComfyUI is never changed.
 
-The **Storyboard (剧本)** tab turns a one-shot-per-line script into a sequence:
-every line is sampled as a scene with the current LoRA, strength and trigger,
-the storyboard shows each scene with its Chinese gloss, and a scene can be
-regenerated on its own. The script and its scenes are kept in this browser; the
-images are ordinary history rows.
+The **Storyboard (剧本)** tab runs the whole chain: a one-shot-per-line script
+becomes a prompt list, and the prompt list becomes images.
+
+1. **Script** — one shot per line. A Chinese line is turned into tags by a
+   local scene dictionary (`海边，微笑` → `beach, ocean, smile`); a line that is
+   already English tags is kept; `中文描述 | english tags` uses the part after
+   `|` verbatim.
+2. **Shared prefix** — one string (character trigger, quality words) prefixed
+   to every shot's prompt.
+3. **Build prompts (解析提示词)** — preview the derived prompt list; each card's
+   prompt is an editable text box.
+4. **Generate all (生成全部)** — samples the scenes in order with the current
+   LoRA, strength and trigger; a scene can be regenerated on its own.
+
+The script and its scenes are kept in this browser; every image is an ordinary
+history row.
 
 ## History database
 
