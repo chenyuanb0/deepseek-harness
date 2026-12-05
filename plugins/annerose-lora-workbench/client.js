@@ -256,6 +256,8 @@ window.__ModuleLoader__.load({
 .aw-storyText{min-height:220px;max-height:46vh;resize:vertical}
 .aw-storyActions{display:flex;align-items:center;gap:10px}
 .aw-storyChips{display:flex;flex-wrap:wrap;gap:4px;max-height:130px;overflow:auto;padding:2px 0}
+.aw-storyLib{display:flex;gap:8px;align-items:center;padding:0 12px 8px}
+.aw-storyLib .aw-select{flex:1;min-width:0}
 .aw-storyGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .aw-scene{min-width:0;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2);border-radius:10px;padding:8px}
 .aw-sceneHead{display:flex;align-items:center;gap:6px}
@@ -489,6 +491,9 @@ window.__ModuleLoader__.load({
       storyAI: 'AI writes script',
       storyAIBusy: 'Writing…',
       storyShots: 'Shots',
+      storyLibrary: 'Script library',
+      storyNewOption: 'New script…',
+      storyNewScript: 'New',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -619,6 +624,9 @@ window.__ModuleLoader__.load({
       storyAI: 'AI 写剧本',
       storyAIBusy: '生成中…',
       storyShots: '幕数',
+      storyLibrary: '剧本库',
+      storyNewOption: '新建剧本…',
+      storyNewScript: '新建',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -724,27 +732,50 @@ window.__ModuleLoader__.load({
     }
 
     /** Read the storyboard draft kept in this browser. */
+    /** A fresh, unsaved storyboard. */
+    function blankScript() {
+      return {
+        id: `s${Date.now().toString(36)}${String(Math.floor(Math.random() * 1000))}`,
+        title: '',
+        prefix: '',
+        theme: '',
+        keywords: [],
+        shots: 6,
+        text: '',
+        scenes: [],
+        lora: '',
+        strength: null,
+        trigger: null,
+      }
+    }
+
+    /** Normalize one stored or loaded storyboard. */
+    function normalizeScript(raw) {
+      const base = blankScript()
+      if (raw === null || typeof raw !== 'object') return base
+      return {
+        id: typeof raw.id === 'string' && raw.id !== '' ? raw.id : base.id,
+        title: typeof raw.title === 'string' ? raw.title : '',
+        prefix: typeof raw.prefix === 'string' ? raw.prefix : '',
+        theme: typeof raw.theme === 'string' ? raw.theme : '',
+        keywords: Array.isArray(raw.keywords) ? raw.keywords.filter(value => typeof value === 'string') : [],
+        shots: Number.isFinite(raw.shots) ? raw.shots : 6,
+        text: typeof raw.text === 'string' ? raw.text : '',
+        scenes: Array.isArray(raw.scenes) ? raw.scenes : [],
+        lora: typeof raw.lora === 'string' ? raw.lora : '',
+        strength: Number.isFinite(raw.strength) ? raw.strength : null,
+        trigger: typeof raw.trigger === 'string' ? raw.trigger : null,
+      }
+    }
+
     function readStory() {
       try {
         const raw = window.localStorage.getItem(STORY_KEY)
-        if (raw === null) return { id: '', title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
+        if (raw === null) return { ...blankScript(), id: '' }
         const parsed = JSON.parse(raw)
-        if (parsed === null || typeof parsed !== 'object') return { id: '', title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
-        return {
-          id: typeof parsed.id === 'string' ? parsed.id : '',
-          title: typeof parsed.title === 'string' ? parsed.title : '',
-          prefix: typeof parsed.prefix === 'string' ? parsed.prefix : '',
-          theme: typeof parsed.theme === 'string' ? parsed.theme : '',
-          keywords: Array.isArray(parsed.keywords) ? parsed.keywords.filter(value => typeof value === 'string') : [],
-          shots: Number.isFinite(parsed.shots) ? parsed.shots : 6,
-          text: typeof parsed.text === 'string' ? parsed.text : '',
-          scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
-          lora: typeof parsed.lora === 'string' ? parsed.lora : '',
-          strength: Number.isFinite(parsed.strength) ? parsed.strength : null,
-          trigger: typeof parsed.trigger === 'string' ? parsed.trigger : null,
-        }
+        return normalizeScript(parsed)
       } catch {
-        return { id: '', title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [], lora: '', strength: null, trigger: null }
+        return { ...blankScript(), id: '' }
       }
     }
 
@@ -1284,6 +1315,7 @@ window.__ModuleLoader__.load({
       const [storyZoom, setStoryZoom] = useState(null)
       const [storyBusy, setStoryBusy] = useState(false)
       const [storyError, setStoryError] = useState('')
+      const [library, setLibrary] = useState([])
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -1386,6 +1418,17 @@ window.__ModuleLoader__.load({
           })
       }, [])
 
+      const loadLibrary = useCallback(() => {
+        fetch(`${ROUTE}/scripts`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(response => response.json())
+          .then((payload) => {
+            if (Array.isArray(payload?.scripts)) setLibrary(payload.scripts)
+          })
+          .catch(() => {})
+      }, [])
+
+      useEffect(() => { loadLibrary() }, [loadLibrary])
+
       const pickOutput = useCallback((item) => {
         const key = `${item.dir}/${item.subfolder}/${item.filename}`
         setPicked({ key, item, status: 'loading', meta: null })
@@ -1473,6 +1516,12 @@ window.__ModuleLoader__.load({
             .then(response => response.json())
             .then((payload) => {
               if (Array.isArray(payload?.sources)) setSources(payload.sources)
+            })
+            .catch(() => {})
+          fetch(`${ROUTE}/scripts`, { cache: 'no-store' })
+            .then(response => response.json())
+            .then((payload) => {
+              if (Array.isArray(payload?.scripts)) setLibrary(payload.scripts)
             })
             .catch(() => {})
         }, 700)
@@ -1836,6 +1885,13 @@ window.__ModuleLoader__.load({
         setStoryBusy(true)
         setStoryError('')
         try {
+          if (story.id !== '') {
+            await fetch(`${ROUTE}/script-save`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ script: story }),
+            }).catch(() => null)
+          }
           const response = await fetch(`${ROUTE}/script`, {
             method: 'POST',
             cache: 'no-store',
@@ -1865,7 +1921,7 @@ window.__ModuleLoader__.load({
             .join('\n')
           setStory(previous => ({
             ...previous,
-            id: previous.id === '' ? `s${Date.now().toString(36)}` : previous.id,
+            id: `s${Date.now().toString(36)}${String(Math.floor(Math.random() * 1000))}`,
             title: typeof payload.title === 'string' && payload.title !== '' ? payload.title : previous.title,
             text,
             scenes,
@@ -2682,6 +2738,24 @@ window.__ModuleLoader__.load({
       const storySide = h('div', { className: 'aw-side aw-storySide' },
         h('div', { className: 'aw-sideHead' },
           h('h2', { className: 'aw-sideTitle' }, t('tabStory'))),
+        h('div', { className: 'aw-storyLib' },
+          h('select', {
+            className: 'aw-select',
+            value: story.id,
+            'aria-label': t('storyLibrary'),
+            onChange: (event) => {
+              const found = library.find(item => item.id === event.target.value)
+              if (found !== undefined) setStory(normalizeScript(found))
+            },
+          },
+          h('option', { value: '' }, t('storyNewOption')),
+          library.map(item => h('option', { key: item.id, value: item.id },
+            `${typeof item.title === 'string' && item.title !== '' ? item.title : '未命名'} · ${String(Array.isArray(item.scenes) ? item.scenes.length : 0)}`))),
+          h('button', {
+            type: 'button',
+            className: 'aw-button',
+            onClick: () => { setStory({ ...blankScript(), id: '' }) },
+          }, t('storyNewScript'))),
         h('div', { className: 'aw-storyForm' },
           h('input', {
             className: 'aw-input',

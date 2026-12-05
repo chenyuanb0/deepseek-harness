@@ -1259,14 +1259,7 @@ async function respondSources(origin) {
  */
 async function respondScripts() {
   const scripts = await readScripts()
-  return jsonReply({
-    scripts: scripts.map(script => ({
-      id: String(script.id),
-      title: typeof script.title === 'string' ? script.title : '',
-      count: Array.isArray(script.scenes) ? script.scenes.length : 0,
-      updatedAt: typeof script.updatedAt === 'string' ? script.updatedAt : '',
-    })),
-  })
+  return jsonReply({ scripts })
 }
 
 /**
