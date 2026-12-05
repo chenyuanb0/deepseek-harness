@@ -707,7 +707,7 @@ async function handleScript(req, res) {
     ? body.keywords.filter(value => typeof value === 'string' && value !== '').slice(0, 12)
     : []
   const requested = Number(body?.shots)
-  const shots = Number.isFinite(requested) ? Math.min(12, Math.max(2, Math.trunc(requested))) : 6
+  const shots = Number.isFinite(requested) ? Math.min(60, Math.max(2, Math.trunc(requested))) : 6
   if (theme === '' && keywords.length === 0) {
     writeJson(res, 400, { error: '需要主题或至少一个关键词' })
     return
@@ -759,7 +759,7 @@ async function handleScript(req, res) {
       system,
       messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
       temperature: 0.9,
-      maxTokens: 1800,
+      maxTokens: 6000,
     })) {
       if (chunk.type === 'text-delta') text += chunk.text
       if (chunk.type === 'finish' && chunk.reason?.kind === 'error') {

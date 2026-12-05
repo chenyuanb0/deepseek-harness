@@ -2710,13 +2710,13 @@ window.__ModuleLoader__.load({
               className: 'aw-input aw-countInput',
               type: 'number',
               min: 2,
-              max: 12,
+              max: 200,
               value: story.shots,
               'aria-label': t('storyShots'),
               onChange: (event) => {
                 const next = Number(event.target.value)
                 if (Number.isFinite(next)) {
-                  setStory(previous => ({ ...previous, shots: Math.min(12, Math.max(2, Math.trunc(next))) }))
+                  setStory(previous => ({ ...previous, shots: Math.min(200, Math.max(2, Math.trunc(next))) }))
                 }
               },
             })),

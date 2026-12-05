@@ -109,6 +109,11 @@ back as a Chinese description plus English tags, and lands directly in the
 storyboard, ready to generate. The model route is `llmProvider` / `llmModel` in
 `config.json` (defaults `deepseek-official` / `deepseek-flash`).
 
+The shot count accepts 2–200 for a hand-written script; one AI request is capped
+at 60 shots so the model's answer fits in one reply, and the batch count on the
+workbench panel stays 1–8 because one ComfyUI batch of that size already fills a
+16 GB card.
+
 The script and its scenes are kept in this browser; every image is an ordinary
 history row.
 
