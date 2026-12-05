@@ -466,6 +466,24 @@ window.__ModuleLoader__.load({
       return `${ROUTE}/image?id=${encodeURIComponent(item.id)}`
     }
 
+    /**
+     * The browser URL of one generated file. History rows name their output
+     * root and are read straight from disk; a just-finished run is read back
+     * through ComfyUI's view route.
+     */
+    function outputImageUrl(item) {
+      const subfolder = typeof item.subfolder === 'string' ? item.subfolder : ''
+      const bust = item.at === undefined ? '' : `&v=${String(item.at)}`
+      if (typeof item.dir === 'string' && item.dir !== '') {
+        return `${ROUTE}/output-image?dir=${encodeURIComponent(item.dir)}`
+          + `&subfolder=${encodeURIComponent(subfolder)}`
+          + `&filename=${encodeURIComponent(item.filename)}${bust}`
+      }
+      return `${ROUTE}/generated?filename=${encodeURIComponent(item.filename)}`
+        + `&subfolder=${encodeURIComponent(subfolder)}`
+        + `&type=${encodeURIComponent(typeof item.type === 'string' ? item.type : 'output')}${bust}`
+    }
+
     /** The rating label shown for a record. */
     function ratingText(rating, t) {
       return RATING_VALUES.includes(rating) ? t(`rating.${rating}`) : rating
@@ -800,7 +818,7 @@ window.__ModuleLoader__.load({
             title: result.seed === null ? result.filename : `${result.filename} · seed ${String(result.seed)}`,
             onClick: () => { onPickFile(result.filename) },
           }, h('img', {
-            src: `${ROUTE}/generated?filename=${encodeURIComponent(result.filename)}&subfolder=${encodeURIComponent(result.subfolder)}&type=${encodeURIComponent(result.type)}&v=${String(result.at)}`,
+            src: outputImageUrl(result),
             alt: result.filename,
             loading: 'lazy',
             decoding: 'async',
@@ -1376,6 +1394,7 @@ window.__ModuleLoader__.load({
         key: `g${String(record.id)}:${image.filename}`,
         generationId: record.id,
         filename: image.filename,
+        dir: typeof image.dir === 'string' ? image.dir : '',
         subfolder: image.subfolder,
         type: 'output',
         at: Date.parse(record.createdAt) || 0,
@@ -1394,11 +1413,7 @@ window.__ModuleLoader__.load({
         .slice(0, 30)
 
       const viewingResult = panelResults.find(result => result.filename === viewingFile) ?? null
-      const resultUrl = viewingResult === null
-        ? null
-        : `${ROUTE}/generated?filename=${encodeURIComponent(viewingResult.filename)}`
-          + `&subfolder=${encodeURIComponent(viewingResult.subfolder)}`
-          + `&type=${encodeURIComponent(viewingResult.type)}&v=${String(viewingResult.at)}`
+      const resultUrl = viewingResult === null ? null : outputImageUrl(viewingResult)
       const stageUrl = selected === null
         ? null
         : showResult && resultUrl !== null
@@ -1406,11 +1421,7 @@ window.__ModuleLoader__.load({
           : imageUrl(selected)
 
       const viewerResult = viewerIndex === null ? null : panelResults[viewerIndex] ?? null
-      const viewerUrl = viewerResult === null
-        ? null
-        : `${ROUTE}/generated?filename=${encodeURIComponent(viewerResult.filename)}`
-          + `&subfolder=${encodeURIComponent(viewerResult.subfolder)}`
-          + `&type=${encodeURIComponent(viewerResult.type)}&v=${String(viewerResult.at)}`
+      const viewerUrl = viewerResult === null ? null : outputImageUrl(viewerResult)
 
       const openViewer = () => {
         if (panelResults.length === 0) {
@@ -1569,8 +1580,13 @@ window.__ModuleLoader__.load({
             onClick: () => { searchTag(tag) },
           }, h('span', null, tag), h('b', null, String(count))))))
 
-      const outputUrl = item => `${ROUTE}/generated?filename=${encodeURIComponent(item.filename)}`
-        + `&subfolder=${encodeURIComponent(item.subfolder)}&type=output&v=${encodeURIComponent(item.mtime ?? '')}`
+      const outputUrl = item => outputImageUrl({
+        dir: item.dir,
+        subfolder: item.subfolder,
+        filename: item.filename,
+        type: 'output',
+        at: item.mtime,
+      })
       const visibleOutputs = outputOnlyCurrent && selected !== null
         ? outputs.items.filter(item => item.recordId === selected.id)
         : outputs.items

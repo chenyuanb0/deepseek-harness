@@ -543,13 +543,15 @@ async function runGeneration(input) {
       for (const image of images) {
         const dir = imageDir(config, image.subfolder)
         const root = config.outputDirs.find(candidate => basename(candidate) === dir) ?? config.outputDirs[0]
+        const raw = String(image.subfolder ?? '').replace(/\\/gu, '/')
+        const relative = raw === dir ? '' : (raw.startsWith(`${dir}/`) ? raw.slice(dir.length + 1) : raw)
         let bytes = null
         try {
-          bytes = (await stat(join(root, image.subfolder ?? '', image.filename))).size
+          bytes = (await stat(join(root, relative, image.filename))).size
         } catch {
           bytes = null
         }
-        rows.push({ dir, subfolder: image.subfolder ?? '', filename: image.filename, bytes })
+        rows.push({ dir, subfolder: relative, filename: image.filename, bytes })
       }
       history.finish(historyId, {
         seed,
@@ -678,6 +680,42 @@ async function respondGenerated(request) {
       'content-type': response.headers.get('content-type') ?? 'image/png',
       'cache-control': 'no-store',
     },
+  })
+}
+
+/**
+ * Stream one output file straight from disk, addressed by its output root.
+ * Unlike `/generated` this never talks to ComfyUI, so the gallery still shows
+ * its images while the server is stopped.
+ * @param request - the read; `dir`, `subfolder` and `filename` locate the file.
+ * @returns the image bytes.
+ */
+async function respondOutputImage(request) {
+  const params = new URL(request.url).searchParams
+  const dir = params.get('dir') ?? ''
+  const subfolder = params.get('subfolder') ?? ''
+  const filename = params.get('filename') ?? ''
+  if (filename === '') return failure(400, 'missing filename')
+  const config = await readConfig()
+  const root = config.outputDirs.find(candidate => basename(candidate) === dir)
+  if (root === undefined) return failure(404, 'unknown output directory')
+  let relative = subfolder.replace(/\\/gu, '/')
+  if (relative === dir) relative = ''
+  else if (relative.startsWith(`${dir}/`)) relative = relative.slice(dir.length + 1)
+  const base = resolve(root)
+  const target = resolve(base, relative, filename)
+  if (target !== base && !target.startsWith(`${base}\\`) && !target.startsWith(`${base}/`)) {
+    return failure(400, 'path escapes the output directory')
+  }
+  let bytes
+  try {
+    bytes = await readFile(target)
+  } catch {
+    return failure(404, 'image not found')
+  }
+  const type = CONTENT_TYPES.get(extname(target).toLowerCase()) ?? 'application/octet-stream'
+  return new Response(bytes, {
+    headers: { 'content-type': type, 'cache-control': 'private, max-age=300' },
   })
 }
 
@@ -1137,6 +1175,7 @@ async function respond(request, origin) {
   if (path === `${ROUTE}/dataset-image`) return respondDatasetImage(request)
   if (path === `${ROUTE}/generate` && request.method === 'POST') return respondGenerate(request)
   if (path === `${ROUTE}/generated`) return respondGenerated(request)
+  if (path === `${ROUTE}/output-image`) return respondOutputImage(request)
   return failure(404, 'not found')
 }
 
