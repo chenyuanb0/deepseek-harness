@@ -102,6 +102,13 @@ becomes a prompt list, and the prompt list becomes images.
 4. **Generate all (生成全部)** — samples the scenes in order with the current
    LoRA, strength and trigger; a scene can be regenerated on its own.
 
+The palette above the script box offers themes and keywords (setting, outfit,
+act, mood, camera). Pick a few, set the shot count, and **AI writes script
+(AI 写剧本)** asks the configured text model for a shot list: each scene comes
+back as a Chinese description plus English tags, and lands directly in the
+storyboard, ready to generate. The model route is `llmProvider` / `llmModel` in
+`config.json` (defaults `deepseek-official` / `deepseek-flash`).
+
 The script and its scenes are kept in this browser; every image is an ordinary
 history row.
 

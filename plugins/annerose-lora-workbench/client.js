@@ -141,6 +141,15 @@ window.__ModuleLoader__.load({
       '背影': 'from_behind', '侧脸': 'profile', '俯视': 'from_above', '仰视': 'from_below',
     }
 
+    /** Keyword palette for the script generator. */
+    const STORY_KEYWORDS = [
+      '卧室', '浴室', '海边', '办公室', '教室', '酒吧', '温泉',
+      '内衣', '比基尼', '女仆装', '丝袜', '吊带裙', '浴巾', '校服',
+      '自慰', '口交', '乳交', '骑乘', '后入', '足交', '颜射', '舔阴',
+      '羞耻', '挑逗', '沉醉', '强势', '害羞',
+      '特写', '全身', '俯视', '背影',
+    ]
+
     /**
      * Turn one script line into prompt tags.
      *
@@ -246,6 +255,7 @@ window.__ModuleLoader__.load({
 .aw-storyForm{display:flex;flex-direction:column;gap:8px;padding:0 12px 16px}
 .aw-storyText{min-height:220px;max-height:46vh;resize:vertical}
 .aw-storyActions{display:flex;align-items:center;gap:10px}
+.aw-storyChips{display:flex;flex-wrap:wrap;gap:4px;max-height:130px;overflow:auto;padding:2px 0}
 .aw-storyGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .aw-scene{min-width:0;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2);border-radius:10px;padding:8px}
 .aw-sceneHead{display:flex;align-items:center;gap:6px}
@@ -473,6 +483,10 @@ window.__ModuleLoader__.load({
       sceneAgain: 'Regenerate',
       storyPrefix: 'Shared prefix (character / style)',
       storyParse: 'Build prompts',
+      storyTheme: 'Theme (setting / situation)',
+      storyAI: 'AI writes script',
+      storyAIBusy: 'Writing…',
+      storyShots: 'Shots',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -599,6 +613,10 @@ window.__ModuleLoader__.load({
       sceneAgain: '重生成',
       storyPrefix: '统一前缀（角色 / 风格）',
       storyParse: '解析提示词',
+      storyTheme: '主题（场景 / 情境）',
+      storyAI: 'AI 写剧本',
+      storyAIBusy: '生成中…',
+      storyShots: '幕数',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -707,17 +725,20 @@ window.__ModuleLoader__.load({
     function readStory() {
       try {
         const raw = window.localStorage.getItem(STORY_KEY)
-        if (raw === null) return { title: '', prefix: '', text: '', scenes: [] }
+        if (raw === null) return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [] }
         const parsed = JSON.parse(raw)
-        if (parsed === null || typeof parsed !== 'object') return { title: '', prefix: '', text: '', scenes: [] }
+        if (parsed === null || typeof parsed !== 'object') return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [] }
         return {
           title: typeof parsed.title === 'string' ? parsed.title : '',
           prefix: typeof parsed.prefix === 'string' ? parsed.prefix : '',
+          theme: typeof parsed.theme === 'string' ? parsed.theme : '',
+          keywords: Array.isArray(parsed.keywords) ? parsed.keywords.filter(value => typeof value === 'string') : [],
+          shots: Number.isFinite(parsed.shots) ? parsed.shots : 6,
           text: typeof parsed.text === 'string' ? parsed.text : '',
           scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
         }
       } catch {
-        return { title: '', prefix: '', text: '', scenes: [] }
+        return { title: '', prefix: '', theme: '', keywords: [], shots: 6, text: '', scenes: [] }
       }
     }
 
@@ -1249,6 +1270,8 @@ window.__ModuleLoader__.load({
       const [storyRunning, setStoryRunning] = useState(false)
       const [storyProgress, setStoryProgress] = useState(0)
       const [storyZoom, setStoryZoom] = useState(null)
+      const [storyBusy, setStoryBusy] = useState(false)
+      const [storyError, setStoryError] = useState('')
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -1751,6 +1774,53 @@ window.__ModuleLoader__.load({
           scenes: previous.scenes.map((scene, at) => (at === index ? { ...scene, prompt: value } : scene)),
         }))
       }, [])
+
+      /** Ask the model for a shot list from the selected theme and keywords. */
+      const generateScript = useCallback(async () => {
+        if (storyBusy || storyRunning) return
+        if (story.theme.trim() === '' && story.keywords.length === 0) return
+        setStoryBusy(true)
+        setStoryError('')
+        try {
+          const response = await fetch(`${ROUTE}/script`, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({
+              theme: story.theme,
+              keywords: story.keywords,
+              shots: story.shots,
+            }),
+          })
+          const payload = await response.json().catch(() => ({}))
+          if (!response.ok || typeof payload?.error === 'string') {
+            throw new Error(typeof payload?.error === 'string' ? payload.error : `${String(response.status)} ${response.statusText}`.trim())
+          }
+          const scenes = Array.isArray(payload.scenes) ? payload.scenes.map((scene, index) => ({
+            index,
+            source: typeof scene.zh === 'string' ? scene.zh : '',
+            prompt: [story.prefix.trim(), scene.prompt].filter(part => part !== '').join(', '),
+            status: 'idle',
+            filename: '',
+            subfolder: '',
+            type: 'output',
+            seed: null,
+          })) : []
+          const text = (Array.isArray(payload.scenes) ? payload.scenes : [])
+            .map(scene => `${typeof scene.zh === 'string' ? scene.zh : ''} | ${scene.prompt}`)
+            .join('\n')
+          setStory(previous => ({
+            ...previous,
+            title: typeof payload.title === 'string' && payload.title !== '' ? payload.title : previous.title,
+            text,
+            scenes,
+          }))
+        } catch (error) {
+          setStoryError(error instanceof Error ? error.message : String(error))
+        } finally {
+          setStoryBusy(false)
+        }
+      }, [story.theme, story.keywords, story.shots, story.prefix, storyBusy, storyRunning])
 
       const regenerateScene = useCallback(async (index) => {
         if (storyRunning) return
@@ -2568,6 +2638,17 @@ window.__ModuleLoader__.load({
           h('input', {
             className: 'aw-input',
             type: 'text',
+            value: story.theme,
+            placeholder: t('storyTheme'),
+            'aria-label': t('storyTheme'),
+            onChange: (event) => {
+              const value = event.target.value
+              setStory(previous => ({ ...previous, theme: value }))
+            },
+          }),
+          h('input', {
+            className: 'aw-input',
+            type: 'text',
             value: story.prefix,
             placeholder: t('storyPrefix'),
             'aria-label': t('storyPrefix'),
@@ -2576,6 +2657,21 @@ window.__ModuleLoader__.load({
               setStory(previous => ({ ...previous, prefix: value }))
             },
           }),
+          h('div', { className: 'aw-storyChips' },
+            STORY_KEYWORDS.map(word => h('button', {
+              key: word,
+              type: 'button',
+              className: 'aw-chip',
+              'aria-pressed': story.keywords.includes(word) ? 'true' : 'false',
+              onClick: () => {
+                setStory(previous => ({
+                  ...previous,
+                  keywords: previous.keywords.includes(word)
+                    ? previous.keywords.filter(entry => entry !== word)
+                    : [...previous.keywords, word],
+                }))
+              },
+            }, word))),
           h('textarea', {
             className: 'aw-text aw-storyText',
             value: story.text,
@@ -2589,19 +2685,42 @@ window.__ModuleLoader__.load({
           h('div', { className: 'aw-storyActions' },
             h('button', {
               type: 'button',
+              className: 'aw-button aw-buttonPrimary',
+              disabled: storyBusy || storyRunning || (story.theme.trim() === '' && story.keywords.length === 0),
+              onClick: generateScript,
+            }, storyBusy ? t('storyAIBusy') : t('storyAI')),
+            h('button', {
+              type: 'button',
               className: 'aw-button',
               disabled: storyRunning || story.text.trim() === '',
               onClick: parseStory,
             }, t('storyParse')),
             h('button', {
               type: 'button',
-              className: 'aw-button aw-buttonPrimary',
+              className: 'aw-button',
               disabled: storyRunning || story.text.trim() === '',
               onClick: runStory,
             }, storyRunning
               ? t('storyGenerating', { done: storyProgress, total: story.scenes.length })
               : t('storyGenerate')),
-            h('span', { className: 'aw-count' }, t('imageCount', { count: story.scenes.length })))))
+            h('span', { className: 'aw-count' }, t('imageCount', { count: story.scenes.length }))),
+          h('div', { className: 'aw-storyActions' },
+            h('span', { className: 'aw-label' }, t('storyShots')),
+            h('input', {
+              className: 'aw-input aw-countInput',
+              type: 'number',
+              min: 2,
+              max: 12,
+              value: story.shots,
+              'aria-label': t('storyShots'),
+              onChange: (event) => {
+                const next = Number(event.target.value)
+                if (Number.isFinite(next)) {
+                  setStory(previous => ({ ...previous, shots: Math.min(12, Math.max(2, Math.trunc(next))) }))
+                }
+              },
+            })),
+          storyError === '' ? null : h('p', { className: 'aw-noticeError' }, storyError)))
 
       const storyGrid = h('div', { className: 'aw-gridWrap' },
         h('div', { className: 'aw-sideHead' },

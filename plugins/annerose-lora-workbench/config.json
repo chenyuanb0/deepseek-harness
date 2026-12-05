@@ -12,6 +12,8 @@
   "negative": "bad quality, worst quality, worst detail, sketch, censor, child, loli, petite, text, watermark",
   "prefix": "annerose-workbench",
   "datasetRoot": "D:\\lora-work\\dataset",
+  "llmProvider": "deepseek-official",
+  "llmModel": "deepseek-flash",
   "dbPath": "D:\\lora-work\\workbench.db",
   "outputDirs": [
     "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose-workbench",

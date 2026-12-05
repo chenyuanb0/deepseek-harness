@@ -48,6 +48,8 @@ const DEFAULT_CONFIG = {
   prefix: 'annerose-workbench',
   datasetRoot: 'D:\\lora-work\\dataset',
   dbPath: 'D:\\lora-work\\workbench.db',
+  llmProvider: 'deepseek-official',
+  llmModel: 'deepseek-flash',
   outputDirs: [
     'D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose-workbench',
     'D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose',
@@ -256,6 +258,8 @@ let store
 let storeInit
 /** Whether the on-disk outputs were already imported into the history. */
 let backfilled = false
+/** Host context, kept so the script handler can reach the model service. */
+let pluginCtx
 
 /**
  * Open the history database once per plugin lifetime.
@@ -675,6 +679,123 @@ async function handleHistoryDelete(req, res) {
     }
   }
   writeJson(res, 200, { ok: true, removed: result.removed, files: deletedFiles })
+}
+
+/**
+ * Ask the configured model for a shot list: each scene carries a Chinese
+ * description and an English tag prompt.
+ * @param req - the POST carrying `theme`, `keywords` and `shots`.
+ * @param res - the response to write `{ title, scenes }` on.
+ */
+async function handleScript(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const theme = typeof body?.theme === 'string' ? body.theme.trim() : ''
+  const keywords = Array.isArray(body?.keywords)
+    ? body.keywords.filter(value => typeof value === 'string' && value !== '').slice(0, 12)
+    : []
+  const requested = Number(body?.shots)
+  const shots = Number.isFinite(requested) ? Math.min(12, Math.max(2, Math.trunc(requested))) : 6
+  if (theme === '' && keywords.length === 0) {
+    writeJson(res, 400, { error: '需要主题或至少一个关键词' })
+    return
+  }
+  const llm = pluginCtx === undefined ? undefined : pluginCtx.get('llm')
+  if (llm === undefined || llm === null) {
+    writeJson(res, 503, { error: '当前没有可用的文本模型' })
+    return
+  }
+  const config = await readConfig()
+  let provider = config.llmProvider
+  let model = config.llmModel
+  try {
+    const providers = typeof llm.listProviders === 'function' ? llm.listProviders() : []
+    const known = Array.isArray(providers) ? providers : []
+    const matches = known.some(entry => entry !== null && typeof entry === 'object'
+      && [entry.id, entry.name, entry.provider, entry.route].includes(provider))
+    if (known.length > 0 && !matches) {
+      const first = known[0]
+      provider = first.id ?? first.name ?? first.provider ?? first.route ?? provider
+      const models = typeof llm.listModels === 'function' ? await llm.listModels(provider) : []
+      if (Array.isArray(models) && models[0]?.id) model = models[0].id
+    }
+  } catch {
+    // Keep the configured ids when the model directory cannot be read.
+  }
+  const system = [
+    '你是一名成人向二次元分镜编剧，服务对象是本地 LoRA 出图工作台。',
+    '根据主题和关键词写一段连贯的分镜脚本，每幕一个画面。',
+    '只输出 JSON，不要代码块、不要解释：',
+    '{"title":"剧本标题","scenes":[{"zh":"简洁中文画面描述","prompt":"danbooru 风格英文 tag，逗号分隔"}]}',
+    '要求：',
+    '- scenes 数量等于用户要求的幕数；',
+    '- 每幕 prompt 以 "1girl, solo" 开头，包含场景、服装、姿势、表情、镜头；',
+    '- 不要写角色身份特征（发色瞳色等会由 LoRA 提供）；',
+    '- 风格沿用 danbooru 标签：indoors, bedroom, on_bed, sitting, smile, looking_at_viewer, close-up 等；',
+    '- 允许成人内容，用标准 tag 表达，不要写露骨散文。',
+  ].join('\n')
+  const user = [
+    theme === '' ? '' : `主题：${theme}`,
+    keywords.length === 0 ? '' : `关键词：${keywords.join('、')}`,
+    `幕数：${String(shots)}`,
+  ].filter(part => part !== '').join('\n')
+  let text = ''
+  try {
+    for await (const chunk of llm.stream({
+      provider,
+      model,
+      system,
+      messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+      temperature: 0.9,
+      maxTokens: 1800,
+    })) {
+      if (chunk.type === 'text-delta') text += chunk.text
+      if (chunk.type === 'finish' && chunk.reason?.kind === 'error') {
+        throw new Error(chunk.reason.failure?.message ?? 'model error')
+      }
+    }
+  } catch (error) {
+    writeJson(res, 502, { error: `模型调用失败：${error instanceof Error ? error.message : String(error)}` })
+    return
+  }
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) {
+    writeJson(res, 502, { error: '模型没有返回 JSON', raw: text.slice(0, 400) })
+    return
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1))
+  } catch {
+    writeJson(res, 502, { error: 'JSON 解析失败', raw: text.slice(0, 400) })
+    return
+  }
+  const scenes = Array.isArray(parsed?.scenes)
+    ? parsed.scenes
+      .filter(scene => scene !== null && typeof scene === 'object' && typeof scene.prompt === 'string')
+      .map(scene => ({
+        zh: typeof scene.zh === 'string' ? scene.zh : '',
+        prompt: scene.prompt,
+      }))
+    : []
+  if (scenes.length === 0) {
+    writeJson(res, 502, { error: '模型返回的分镜为空' })
+    return
+  }
+  writeJson(res, 200, { title: typeof parsed.title === 'string' ? parsed.title : '', scenes })
 }
 
 /**
@@ -1223,6 +1344,7 @@ async function respond(request, origin) {
  */
 export function apply(ctx) {
   const own = ++generation
+  pluginCtx = ctx
   if (table !== undefined && table.generation !== own) table = undefined
   ctx.effect(() => {
     void backfillHistory().catch((error) => {
@@ -1260,6 +1382,14 @@ export function apply(ctx) {
       handler: handleHistoryDelete,
     }),
     'annerose-gallery: history delete handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/script`,
+      handler: handleScript,
+    }),
+    'annerose-gallery: script handler',
   )
   ctx.effect(
     () => ctx.webServer.register({ kind: 'prefix', path: ROUTE, resource }),
