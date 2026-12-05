@@ -66,6 +66,8 @@ window.__ModuleLoader__.load({
 .aw-resultItem:hover .aw-resultDelete,.aw-resultDelete:focus-visible{opacity:1}
 .aw-outputDelete{top:6px;right:38px;opacity:0}
 .aw-tile:hover .aw-outputDelete,.aw-outputDelete:focus-visible{opacity:1}
+.aw-bulkMark{position:absolute;top:6px;left:6px;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;background:rgba(10,12,16,.65);box-shadow:inset 0 0 0 1px rgba(255,255,255,.45);color:#fff;font-size:11px;line-height:1;pointer-events:none}
+.aw-bulkMark[data-on="true"]{background:#4d6bfe;box-shadow:inset 0 0 0 1px #4d6bfe}
 .aw-viewerNav{position:absolute;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;cursor:pointer}
 .aw-viewerNav:hover{background:rgba(255,255,255,.3)}
 .aw-viewerNav[data-side="left"]{left:18px}
@@ -292,6 +294,10 @@ window.__ModuleLoader__.load({
       sortOld: 'Oldest first',
       allLoras: 'All LoRAs',
       download: 'Download',
+      bulkManage: 'Manage',
+      selectAll: 'Select all',
+      deleteSelected: 'Delete ({count})',
+      bulkDeleteConfirm: 'Remove {count} selected runs from the history? The image files stay on disk.',
     }
     const ZH = {
       panel: 'Annerose 工作台',
@@ -398,6 +404,10 @@ window.__ModuleLoader__.load({
       sortOld: '最早在前',
       allLoras: '全部 LoRA',
       download: '下载',
+      bulkManage: '批量管理',
+      selectAll: '全选',
+      deleteSelected: '删除所选（{count}）',
+      bulkDeleteConfirm: '从历史移除选中的 {count} 条记录？图片文件会保留。',
     }
 
     /** Defaults used when nothing valid is stored. */
@@ -954,6 +964,8 @@ window.__ModuleLoader__.load({
       const [outputSort, setOutputSort] = useState('new')
       const [outputLora, setOutputLora] = useState('')
       const [outputFavoritesOnly, setOutputFavoritesOnly] = useState(false)
+      const [bulkMode, setBulkMode] = useState(false)
+      const [bulkKeys, setBulkKeys] = useState([])
       const [dataset, setDataset] = useState({ status: 'idle', folders: [], root: '' })
       const [version, setVersion] = useState({ id: '', status: 'idle', items: [], error: '' })
       const [pickedImage, setPickedImage] = useState(null)
@@ -1816,6 +1828,29 @@ window.__ModuleLoader__.load({
         }).catch(() => {})
       }, [t, loadOutputs])
 
+      const deleteBulkOutputs = useCallback(() => {
+        const targets = outputs.items.filter(item =>
+          bulkKeys.includes(outputKeyOf(item)) && item.generationId !== undefined)
+        if (targets.length === 0) return
+        let confirmed = true
+        try {
+          confirmed = window.confirm(t('bulkDeleteConfirm', { count: targets.length }))
+        } catch {
+          confirmed = true
+        }
+        if (!confirmed) return
+        Promise.all(targets.map(item => fetch(`${ROUTE}/history-delete`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: item.generationId }),
+        }).catch(() => null))).then(() => {
+          setBulkKeys([])
+          setBulkMode(false)
+          loadOutputs()
+          setHistoryTick(value => value + 1)
+        })
+      }, [outputs.items, bulkKeys, t, loadOutputs])
+
       const outputGrid = outputs.status === 'loading'
         ? h(LoadingBar, { label: t('loadingRecords', { label: t('tabOutputs') }) })
         : outputs.status === 'error'
@@ -1832,13 +1867,25 @@ window.__ModuleLoader__.load({
                   className: 'aw-thumb',
                   'aria-current': picked !== null && picked.key === key ? 'true' : 'false',
                   title: item.filename,
-                  onClick: () => { pickOutput(item) },
+                  onClick: () => {
+                    if (bulkMode) {
+                      setBulkKeys(previous => (previous.includes(key)
+                        ? previous.filter(entry => entry !== key)
+                        : [...previous, key]))
+                      return
+                    }
+                    pickOutput(item)
+                  },
                 }, h('img', {
                   src: outputUrl(item),
                   alt: item.filename,
                   loading: 'lazy',
                   decoding: 'async',
                 })),
+                bulkMode && h('span', {
+                  className: 'aw-bulkMark',
+                  'data-on': bulkKeys.includes(key) ? 'true' : 'false',
+                }, bulkKeys.includes(key) ? '✓' : ''),
                 h('button', {
                   type: 'button',
                   className: 'aw-star',
@@ -1938,7 +1985,31 @@ window.__ModuleLoader__.load({
               className: 'aw-chip',
               'aria-pressed': outputOnlyCurrent ? 'true' : 'false',
               onClick: () => { setOutputOnlyCurrent(value => !value) },
-            }, t('outputOnlyCurrent'))),
+            }, t('outputOnlyCurrent')),
+            h('button', {
+              type: 'button',
+              className: 'aw-chip',
+              'aria-pressed': bulkMode ? 'true' : 'false',
+              onClick: () => {
+                setBulkMode(value => !value)
+                setBulkKeys([])
+              },
+            }, t('bulkManage')),
+            bulkMode && h('button', {
+              type: 'button',
+              className: 'aw-chip',
+              onClick: () => {
+                setBulkKeys(visibleOutputs
+                  .filter(item => item.generationId !== undefined)
+                  .map(item => outputKeyOf(item)))
+              },
+            }, t('selectAll')),
+            bulkMode && h('button', {
+              type: 'button',
+              className: 'aw-chip',
+              disabled: bulkKeys.length === 0,
+              onClick: () => { deleteBulkOutputs() },
+            }, t('deleteSelected', { count: bulkKeys.length }))),
           h('div', { className: 'aw-toolbar' },
             h('div', { className: 'aw-search' },
               h(SearchGlyph, { size: 14 }),
