@@ -75,6 +75,14 @@ window.__ModuleLoader__.load({
 @keyframes aw-slide{0%{left:-40%}100%{left:100%}}
 .aw-loadingDot{flex:none;width:7px;height:7px;border-radius:50%;background:#4d6bfe;animation:aw-pulse 1s ease-in-out infinite}
 @keyframes aw-pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.aw-compare{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;background:rgba(8,10,14,.94);color:#fff;padding:16px 20px}
+.aw-compareHead{flex:none;display:flex;align-items:center;gap:12px;font-size:14px}
+.aw-compareBody{flex:1;display:flex;gap:16px;min-height:0;padding:12px 0}
+.aw-compareBody figure{margin:0;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
+.aw-compareBody img{display:block;max-width:100%;max-height:calc(100% - 26px);object-fit:contain;border-radius:8px;background:rgba(255,255,255,.05)}
+.aw-compareBody figcaption{color:rgba(255,255,255,.72);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.aw-comparePane{display:flex;align-items:center;justify-content:center;width:100%;flex:1;min-height:160px}
+.aw-compareFoot{flex:none;display:flex;align-items:center;gap:12px;color:rgba(255,255,255,.75);font-size:12px}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -266,6 +274,11 @@ window.__ModuleLoader__.load({
       sessionResults: 'Generations',
       deleteRecord: 'Delete record',
       deleteRecordConfirm: 'Remove this run from the history? The image file stays on disk.',
+      compareTitle: 'Training image vs generated',
+      trainingImage: 'Training image',
+      generatedImage: 'Generated',
+      compareStart: 'Sample and compare',
+      compareAgain: 'Sample again',
     }
     const ZH = {
       panel: 'Annerose 工作台',
@@ -358,6 +371,11 @@ window.__ModuleLoader__.load({
       sessionResults: '生成记录',
       deleteRecord: '删除记录',
       deleteRecordConfirm: '从历史里移除这条生成记录？图片文件会保留。',
+      compareTitle: '训练图 vs 生成图',
+      trainingImage: '训练图',
+      generatedImage: '生成图',
+      compareStart: '生成并对比',
+      compareAgain: '再来一张',
     }
 
     /** Defaults used when nothing valid is stored. */
@@ -869,6 +887,7 @@ window.__ModuleLoader__.load({
       const [dataset, setDataset] = useState({ status: 'idle', folders: [], root: '' })
       const [version, setVersion] = useState({ id: '', status: 'idle', items: [], error: '' })
       const [pickedImage, setPickedImage] = useState(null)
+      const [compare, setCompare] = useState({ status: 'idle', error: '', item: null, result: null, seed: null })
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -1014,13 +1033,22 @@ window.__ModuleLoader__.load({
       const openVersion = useCallback((id) => {
         setVersion({ id, status: 'loading', items: [], error: '' })
         setPickedImage(null)
-        fetch(`${ROUTE}/dataset-items?path=${encodeURIComponent(id)}`, { cache: 'no-store', headers: { accept: 'application/json' } })
+        fetch(`${ROUTE}/items?source=${encodeURIComponent(`dataset:${id}`)}`, { cache: 'no-store', headers: { accept: 'application/json' } })
           .then(async (response) => {
             if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
             return response.json()
           })
           .then((payload) => {
-            const items = Array.isArray(payload?.items) ? payload.items : []
+            const items = Array.isArray(payload?.items)
+              ? payload.items.map(item => ({
+                path: item.id,
+                name: item.file,
+                caption: item.prompt,
+                width: item.width,
+                height: item.height,
+                imageUrl: item.imageUrl,
+              }))
+              : []
             setVersion({ id, status: 'ready', items, error: '' })
             if (items.length > 0) setPickedImage(items[0])
           })
@@ -1223,6 +1251,54 @@ window.__ModuleLoader__.load({
           if (viewingFile === result.filename) setViewingFile('')
         }).catch(() => {})
       }, [t, viewingFile])
+
+      /**
+       * Sample one training image's caption and open it beside the reference.
+       * @param item - the dataset image (with its caption).
+       */
+      const runCompare = useCallback((item) => {
+        if (item === null || item.caption === '') return
+        setCompare({ status: 'running', error: '', item, result: null, seed: null })
+        fetch(`${ROUTE}/generate`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            id: item.path,
+            prompt: item.caption,
+            negative: '',
+            width: item.width,
+            height: item.height,
+            lora: preferences.lora,
+            strength: preferences.strength,
+            trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
+          }),
+        }).then(async (response) => {
+          const payload = await response.json().catch(() => ({}))
+          if (!response.ok || typeof payload?.error === 'string') {
+            throw new Error(typeof payload?.error === 'string' ? payload.error : `${String(response.status)} ${response.statusText}`.trim())
+          }
+          const first = Array.isArray(payload.images) ? payload.images[0] : undefined
+          if (first === undefined) throw new Error('ComfyUI 没有返回图片')
+          setCompare({
+            status: 'done',
+            error: '',
+            item,
+            seed: typeof payload.seed === 'number' ? payload.seed : null,
+            result: { filename: first.filename, subfolder: first.subfolder, type: first.type, at: Date.now() },
+          })
+          setHistoryTick(value => value + 1)
+          loadOutputs()
+        }).catch((error) => {
+          setCompare({
+            status: 'error',
+            error: error instanceof Error ? error.message : String(error),
+            item,
+            result: null,
+            seed: null,
+          })
+        })
+      }, [preferences.lora, preferences.strength, preferences.trigger, comfy.trigger, loadOutputs])
 
       const resetFilters = useCallback(() => {
         setPreferences(previous => ({ ...previous, query: '', rating: 'all' }))
@@ -1744,7 +1820,9 @@ window.__ModuleLoader__.load({
                 title: item.name,
                 onClick: () => { setPickedImage(item) },
               }, h('img', {
-                src: `${ROUTE}/dataset-image?path=${encodeURIComponent(item.path)}`,
+                src: typeof item.imageUrl === 'string' && item.imageUrl !== ''
+                  ? item.imageUrl
+                  : `${ROUTE}/dataset-image?path=${encodeURIComponent(item.path)}`,
                 alt: item.name,
                 loading: 'lazy',
                 decoding: 'async',
@@ -1761,7 +1839,9 @@ window.__ModuleLoader__.load({
           : h(React.Fragment, null,
             h('img', {
               className: 'aw-datasetImage',
-              src: `${ROUTE}/dataset-image?path=${encodeURIComponent(pickedImage.path)}`,
+              src: typeof pickedImage.imageUrl === 'string' && pickedImage.imageUrl !== ''
+                ? pickedImage.imageUrl
+                : `${ROUTE}/dataset-image?path=${encodeURIComponent(pickedImage.path)}`,
               alt: pickedImage.name,
             }),
             h('div', { className: 'aw-meta' },
@@ -1784,7 +1864,18 @@ window.__ModuleLoader__.load({
                 spellCheck: false,
                 value: pickedImage.caption === '' ? t('noCaption') : pickedImage.caption,
                 'aria-label': t('captionLabel'),
-              }))))
+              })),
+            h('div', { className: 'aw-panelActions' },
+              h('button', {
+                type: 'button',
+                className: 'aw-button aw-buttonPrimary',
+                disabled: pickedImage.caption === '',
+                onClick: () => { runCompare(pickedImage) },
+              }, t('compareStart')),
+              h('span', { className: 'aw-genStatus' },
+                comfy.reachable
+                  ? t('comfyReady', { lora: comfy.lora })
+                  : t('comfyOffline', { url: comfy.comfyUrl === '' ? '127.0.0.1:8188' : comfy.comfyUrl })))))
 
       const datasetView = h('div', { className: 'aw-main' },
         h('div', { className: 'aw-side' },
@@ -1889,6 +1980,50 @@ window.__ModuleLoader__.load({
         onClick: (event) => { event.stopPropagation(); setViewerIndex(null) },
       }, h(CloseGlyph, { size: 18 })))
 
+      const compareOverlay = compare.status === 'idle' || compare.item === null ? null : h('div', {
+        className: 'aw-compare',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('compareTitle'),
+      },
+      h('header', { className: 'aw-compareHead' },
+        h('strong', null, t('compareTitle')),
+        h('span', { className: 'aw-spacer' }),
+        h('button', {
+          type: 'button',
+          className: 'aw-button',
+          onClick: () => { setCompare({ status: 'idle', error: '', item: null, result: null, seed: null }) },
+        }, t('close'))),
+      h('div', { className: 'aw-compareBody' },
+        h('figure', null,
+          h('img', {
+            src: typeof compare.item.imageUrl === 'string' && compare.item.imageUrl !== ''
+              ? compare.item.imageUrl
+              : `${ROUTE}/dataset-image?path=${encodeURIComponent(compare.item.path)}`,
+            alt: compare.item.name,
+          }),
+          h('figcaption', null,
+            `${t('trainingImage')} · ${compare.item.width === null || compare.item.width === undefined ? '?' : String(compare.item.width)} × ${compare.item.height === null || compare.item.height === undefined ? '?' : String(compare.item.height)}`)),
+        h('figure', null,
+          compare.status === 'running'
+            ? h('div', { className: 'aw-comparePane' }, h(LoadingBar, { label: t('generating') }))
+            : compare.status === 'error'
+              ? h('div', { className: 'aw-comparePane' }, h('span', { className: 'aw-noticeError' }, compare.error))
+              : h('img', { src: outputImageUrl(compare.result), alt: t('generatedImage') }),
+          h('figcaption', null,
+            compare.status === 'done'
+              ? `${t('generatedImage')}${compare.seed === null ? '' : ` · seed ${String(compare.seed)}`}`
+              : t('generatedImage')))),
+      h('footer', { className: 'aw-compareFoot' },
+        h('span', null, String(compare.item.caption ?? '').slice(0, 140)),
+        h('span', { className: 'aw-spacer' }),
+        h('button', {
+          type: 'button',
+          className: 'aw-button',
+          disabled: compare.status === 'running' || compare.item.caption === '',
+          onClick: () => { runCompare(compare.item) },
+        }, t('compareAgain'))))
+
       return h('section', { className: 'aw-page', 'aria-label': t('title') },
         top,
         toolbar,
@@ -1896,7 +2031,8 @@ window.__ModuleLoader__.load({
         body,
         overlay,
         outputOverlay,
-        viewerOverlay)
+        viewerOverlay,
+        compareOverlay)
     }
 
     /** The sidebar row's gallery glyph, drawn at the size the sidebar asks for. */

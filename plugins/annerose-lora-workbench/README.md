@@ -72,6 +72,16 @@ removes the run from the history (the PNG file itself is left alone). The
 canvas toolbar's enlarge button opens a full-screen viewer over the strip, with
 left/right arrows and `←` / `→` to step through the recorded generations.
 
+## Training vs generated
+
+The **Data (数据)** tab shows each training image with its `.txt` caption. Its
+**Sample and compare (生成并对比)** button sends that caption through the same
+pipeline as the workbench (current LoRA, strength and trigger) and opens a
+two-pane overlay: the training image on the left, the fresh generation on the
+right, with the prompt, seed and frame under each side. **Sample again** reruns
+it with a new seed; every comparison run is written to the history database, so
+it also shows up in the outputs list and in that record's generation strip.
+
 ## History database
 
 Every run is recorded in SQLite at `D:\lora-work\workbench.db`
