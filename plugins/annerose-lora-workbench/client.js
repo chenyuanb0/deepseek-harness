@@ -288,6 +288,7 @@ window.__ModuleLoader__.load({
       countLabel: 'Batch',
       seedLock: 'Lock',
       seedRandom: 'random',
+      seedRoll: 'Roll a random seed and lock it',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -398,6 +399,7 @@ window.__ModuleLoader__.load({
       countLabel: '数量',
       seedLock: '锁定',
       seedRandom: '随机',
+      seedRoll: '随机一个种子并锁定',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -868,6 +870,15 @@ window.__ModuleLoader__.load({
               'aria-label': t('seedLabel'),
               onChange: (event) => { onSeed(event.target.value) },
             }),
+            h('button', {
+              type: 'button',
+              className: 'aw-button',
+              title: t('seedRoll'),
+              onClick: () => {
+                onSeed(String(Math.floor(Math.random() * 2147483647)))
+                onSeedLock(true)
+              },
+            }, t('seedRandom')),
             h('label', { className: 'aw-check' },
               h('input', {
                 type: 'checkbox',
@@ -1550,19 +1561,6 @@ window.__ModuleLoader__.load({
           h('h2', { className: 'aw-sideTitle' }, t('records')),
           h('span', { className: 'aw-badge' }, String(shown.length)),
           h('span', { className: 'aw-spacer' })),
-        h('div', { className: 'aw-seg' },
-          h('button', {
-            type: 'button',
-            className: 'aw-segBtn',
-            'aria-pressed': tab === 'favorites' ? 'false' : 'true',
-            onClick: () => { setTab('board') },
-          }, t('recent')),
-          h('button', {
-            type: 'button',
-            className: 'aw-segBtn',
-            'aria-pressed': tab === 'favorites' ? 'true' : 'false',
-            onClick: () => { setTab('favorites') },
-          }, `${t('favoritesOnly')} ${String(favoriteCount)}`)),
         list)
 
       const sessionResults = selected === null
