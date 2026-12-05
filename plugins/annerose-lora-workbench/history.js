@@ -93,6 +93,7 @@ export function openHistory(file) {
   const listRecent = db.prepare('SELECT * FROM generation ORDER BY created_at DESC, id DESC LIMIT ?')
   const listImages = db.prepare('SELECT * FROM image WHERE generation_id = ? ORDER BY id')
   const countGenerations = db.prepare('SELECT COUNT(*) AS n FROM generation')
+  const deleteGeneration = db.prepare('DELETE FROM generation WHERE id = ?')
 
   const toGeneration = (row) => row === undefined ? undefined : {
     id: row.id,
@@ -256,6 +257,15 @@ export function openHistory(file) {
     /** Total recorded runs. */
     count() {
       return countGenerations.get().n
+    },
+    /**
+     * Remove one run from the history. Its image rows go with it; the PNG files
+     * on disk are never touched.
+     * @param id - the generation id.
+     * @returns the number of removed runs.
+     */
+    remove(id) {
+      return Number(deleteGeneration.run(id).changes)
     },
     /** Whether one generation id exists. */
     has(id) {

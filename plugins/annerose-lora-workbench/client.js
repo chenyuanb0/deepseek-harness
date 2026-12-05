@@ -61,6 +61,14 @@ window.__ModuleLoader__.load({
 .aw-resultThumb{flex:none;width:58px;height:58px;padding:0;border:0;border-radius:7px;overflow:hidden;background:var(--dsw-alias-bg-layer-2);cursor:pointer;outline:0}
 .aw-resultThumb img{display:block;width:100%;height:100%;object-fit:cover}
 .aw-resultThumb[aria-current="true"]{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary)}
+.aw-resultItem{position:relative;flex:none}
+.aw-resultDelete{position:absolute;top:-5px;right:-5px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;border-radius:50%;background:rgba(20,22,28,.92);color:#fff;cursor:pointer;opacity:0;transition:opacity .12s ease;box-shadow:0 0 0 1px rgba(255,255,255,.28)}
+.aw-resultItem:hover .aw-resultDelete,.aw-resultDelete:focus-visible{opacity:1}
+.aw-viewerNav{position:absolute;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;cursor:pointer}
+.aw-viewerNav:hover{background:rgba(255,255,255,.3)}
+.aw-viewerNav[data-side="left"]{left:18px}
+.aw-viewerNav[data-side="right"]{right:18px}
+.aw-viewerFoot{position:absolute;left:0;right:0;bottom:16px;display:flex;align-items:center;gap:12px;padding:0 24px;color:#fff;font-size:12px;pointer-events:none}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -249,6 +257,8 @@ window.__ModuleLoader__.load({
       noCaption: '(no caption file)',
       sourceLabel: 'Source',
       sessionResults: 'Generations',
+      deleteRecord: 'Delete record',
+      deleteRecordConfirm: 'Remove this run from the history? The image file stays on disk.',
     }
     const ZH = {
       panel: 'Annerose 工作台',
@@ -338,6 +348,8 @@ window.__ModuleLoader__.load({
       noCaption: '（没有 caption 文件）',
       sourceLabel: '数据源',
       sessionResults: '生成记录',
+      deleteRecord: '删除记录',
+      deleteRecordConfirm: '从历史里移除这条生成记录？图片文件会保留。',
     }
 
     /** Defaults used when nothing valid is stored. */
@@ -619,7 +631,7 @@ window.__ModuleLoader__.load({
     /** The right-hand prompt panel for the selected record. */
     function PromptPanel({
       item, favorite, copied, run, comfy, lora, strength, trigger, draft,
-      results, activeKey, onPickResult,
+      results, activeFile, onPickFile, onDeleteResult,
       onCopy, onToggleFavorite, onSearchTag, onGenerate, onLora, onStrength, onTrigger,
       onEditPrompt, onEditNegative, onResetEdit, t,
     }) {
@@ -777,19 +789,29 @@ window.__ModuleLoader__.load({
             h('span', { className: 'aw-label' }, t('sessionResults')),
             h('span', { className: 'aw-spacer' }),
             h('span', { className: 'aw-badge' }, String(results.length))),
-          h('div', { className: 'aw-results' }, results.map(result => h('button', {
+          h('div', { className: 'aw-results' }, results.map(result => h('div', {
             key: result.key,
+            className: 'aw-resultItem',
+          },
+          h('button', {
             type: 'button',
             className: 'aw-resultThumb',
-            'aria-current': result.key === activeKey ? 'true' : 'false',
+            'aria-current': result.filename === activeFile ? 'true' : 'false',
             title: result.seed === null ? result.filename : `${result.filename} · seed ${String(result.seed)}`,
-            onClick: () => { onPickResult(result.key) },
+            onClick: () => { onPickFile(result.filename) },
           }, h('img', {
             src: `${ROUTE}/generated?filename=${encodeURIComponent(result.filename)}&subfolder=${encodeURIComponent(result.subfolder)}&type=${encodeURIComponent(result.type)}&v=${String(result.at)}`,
             alt: result.filename,
             loading: 'lazy',
             decoding: 'async',
-          }))))))
+          })),
+          result.generationId !== undefined && h('button', {
+            type: 'button',
+            className: 'aw-resultDelete',
+            title: t('deleteRecord'),
+            'aria-label': t('deleteRecord'),
+            onClick: (event) => { event.stopPropagation(); onDeleteResult(result) },
+          }, h(CloseGlyph, { size: 10 })))))))
     }
 
     /** The workbench page occupying the main area. */
@@ -800,7 +822,9 @@ window.__ModuleLoader__.load({
       const [zoomed, setZoomed] = useState(false)
       const [comfy, setComfy] = useState({ status: 'checking', reachable: false, comfyUrl: '', lora: '', loras: [], trigger: '' })
       const [run, setRun] = useState({ status: 'idle', error: '', images: [], at: 0, forId: '' })
-      const [gallery, setGallery] = useState({ items: [], active: '' })
+      const [sessionItems, setSessionItems] = useState([])
+      const [viewingFile, setViewingFile] = useState('')
+      const [viewerIndex, setViewerIndex] = useState(null)
       const [history, setHistory] = useState({ recordKey: '', status: 'idle', items: [] })
       const [historyTick, setHistoryTick] = useState(0)
       const [showResult, setShowResult] = useState(true)
@@ -1123,7 +1147,8 @@ window.__ModuleLoader__.load({
             lora: preferences.lora === '' ? comfy.lora : preferences.lora,
             strength: preferences.strength,
           }))
-          setGallery(previous => ({ items: [...previous.items, ...created], active: created[0].key }))
+          setSessionItems(previous => [...previous, ...created])
+          setViewingFile(created[0].filename)
           setRun(previous => ({ ...previous, status: 'done', error: '' }))
           setShowResult(true)
           setHistoryTick(value => value + 1)
@@ -1140,6 +1165,30 @@ window.__ModuleLoader__.load({
       const searchTag = useCallback((tag) => {
         setPreferences(previous => ({ ...previous, query: tag, tab: 'board' }))
       }, [])
+
+      /**
+       * Drop one recorded run from the history. The PNG stays on disk; only the
+       * database row (and its thumbnails) disappear.
+       */
+      const deleteResult = useCallback((result) => {
+        if (result.generationId === undefined) return
+        let confirmed = true
+        try {
+          confirmed = window.confirm(t('deleteRecordConfirm'))
+        } catch {
+          confirmed = true
+        }
+        if (!confirmed) return
+        fetch(`${ROUTE}/history-delete`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: result.generationId }),
+        }).then(async (response) => {
+          if (!response.ok) throw new Error(`${String(response.status)}`)
+          setHistoryTick(value => value + 1)
+          if (viewingFile === result.filename) setViewingFile('')
+        }).catch(() => {})
+      }, [t, viewingFile])
 
       const resetFilters = useCallback(() => {
         setPreferences(previous => ({ ...previous, query: '', rating: 'all' }))
@@ -1320,20 +1369,86 @@ window.__ModuleLoader__.load({
           }, `${t('favoritesOnly')} ${String(favoriteCount)}`)),
         list)
 
-      const activeResult = gallery.items.find(item => item.key === gallery.active) ?? null
-      const resultImage = activeResult !== null && selected !== null && activeResult.recordId === selected.id
-        ? activeResult
-        : null
-      const resultUrl = resultImage === null
+      const sessionResults = selected === null
+        ? []
+        : sessionItems.filter(result => result.recordId === selected.id)
+      const recordedResults = history.items.flatMap(record => (Array.isArray(record.images) ? record.images : []).map(image => ({
+        key: `g${String(record.id)}:${image.filename}`,
+        generationId: record.id,
+        filename: image.filename,
+        subfolder: image.subfolder,
+        type: 'output',
+        at: Date.parse(record.createdAt) || 0,
+        recordId: record.recordKey,
+        seed: record.seed,
+      })))
+      const seenResults = new Set()
+      const panelResults = recordedResults
+        .concat([...sessionResults].reverse())
+        .filter((result) => {
+          if (seenResults.has(result.filename)) return false
+          seenResults.add(result.filename)
+          return true
+        })
+        .sort((left, right) => right.at - left.at)
+        .slice(0, 30)
+
+      const viewingResult = panelResults.find(result => result.filename === viewingFile) ?? null
+      const resultUrl = viewingResult === null
         ? null
-        : `${ROUTE}/generated?filename=${encodeURIComponent(resultImage.filename)}`
-          + `&subfolder=${encodeURIComponent(resultImage.subfolder)}`
-          + `&type=${encodeURIComponent(resultImage.type)}&v=${String(resultImage.at)}`
+        : `${ROUTE}/generated?filename=${encodeURIComponent(viewingResult.filename)}`
+          + `&subfolder=${encodeURIComponent(viewingResult.subfolder)}`
+          + `&type=${encodeURIComponent(viewingResult.type)}&v=${String(viewingResult.at)}`
       const stageUrl = selected === null
         ? null
         : showResult && resultUrl !== null
           ? resultUrl
           : imageUrl(selected)
+
+      const viewerResult = viewerIndex === null ? null : panelResults[viewerIndex] ?? null
+      const viewerUrl = viewerResult === null
+        ? null
+        : `${ROUTE}/generated?filename=${encodeURIComponent(viewerResult.filename)}`
+          + `&subfolder=${encodeURIComponent(viewerResult.subfolder)}`
+          + `&type=${encodeURIComponent(viewerResult.type)}&v=${String(viewerResult.at)}`
+
+      const openViewer = () => {
+        if (panelResults.length === 0) {
+          setZoomed(true)
+          return
+        }
+        const at = viewingResult === null
+          ? 0
+          : Math.max(0, panelResults.findIndex(result => result.filename === viewingResult.filename))
+        setViewerIndex(at)
+      }
+
+      const moveViewer = (delta) => {
+        if (viewerIndex === null || panelResults.length === 0) return
+        const next = (viewerIndex + delta + panelResults.length) % panelResults.length
+        setViewerIndex(next)
+        setViewingFile(panelResults[next].filename)
+      }
+
+      useEffect(() => {
+        if (viewerIndex === null) return
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            setViewerIndex(null)
+            return
+          }
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault()
+            moveViewer(-1)
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault()
+            moveViewer(1)
+          }
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => { window.removeEventListener('keydown', onKeyDown, true) }
+      }, [viewerIndex, panelResults])
 
       const canvas = h('div', { className: 'aw-canvas' },
         selected === null
@@ -1369,7 +1484,7 @@ window.__ModuleLoader__.load({
           }, h(ChevronGlyph, { size: 16, direction: 'right' })),
           h('button', {
             type: 'button', className: 'aw-iconBtn', title: t('openImage'), 'aria-label': t('openImage'),
-            onClick: () => { setZoomed(true) },
+            onClick: openViewer,
           }, h(ZoomGlyph, { size: 16 }))),
         selected !== null && h('div', { className: 'aw-canvasFoot' },
           h('span', null, selected.file !== '' ? selected.file : selected.id),
@@ -1377,25 +1492,6 @@ window.__ModuleLoader__.load({
           selected.width !== null && selected.height !== null
             ? h('span', null, `${String(selected.width)} × ${String(selected.height)}`)
             : null))
-
-      const sessionResults = selected === null
-        ? []
-        : gallery.items.filter(result => result.recordId === selected.id)
-      const recordedResults = history.items.flatMap(record => (Array.isArray(record.images) ? record.images : []).map(image => ({
-        key: `g${String(record.id)}:${image.filename}`,
-        filename: image.filename,
-        subfolder: image.subfolder,
-        type: 'output',
-        at: Date.parse(record.createdAt) || 0,
-        recordId: record.recordKey,
-        seed: record.seed,
-      })))
-      const seenResults = new Set()
-      const panelResults = sessionResults.slice().reverse().concat(recordedResults).filter((result) => {
-        if (seenResults.has(result.filename)) return false
-        seenResults.add(result.filename)
-        return true
-      }).slice(0, 30)
 
       const panel = selected === null
         ? h('aside', { className: 'aw-panel' },
@@ -1412,14 +1508,9 @@ window.__ModuleLoader__.load({
           trigger: preferences.trigger,
           draft: preferences.edited[selected.id] ?? {},
           results: panelResults,
-          activeKey: gallery.active,
-          onPickResult: (key) => {
-            setGallery((previous) => {
-              if (previous.items.some(item => item.key === key)) return { ...previous, active: key }
-              const found = panelResults.find(item => item.key === key)
-              return found === undefined ? previous : { items: [...previous.items, found], active: key }
-            })
-          },
+          activeFile: viewingFile,
+          onPickFile: (file) => { setViewingFile(file) },
+          onDeleteResult: deleteResult,
           onCopy: handleCopy,
           onToggleFavorite: toggleFavorite,
           onSearchTag: searchTag,
@@ -1722,12 +1813,52 @@ window.__ModuleLoader__.load({
         }, h(CloseGlyph, { size: 18 })))
         : null
 
+      const viewerOverlay = viewerUrl === null ? null : h('div', {
+        className: 'aw-lightbox',
+        role: 'dialog',
+        'aria-modal': 'true',
+        onClick: () => { setViewerIndex(null) },
+      },
+      h('img', {
+        src: viewerUrl,
+        alt: viewerResult.filename,
+        onClick: (event) => { event.stopPropagation() },
+      }),
+      panelResults.length > 1 && h('button', {
+        type: 'button',
+        className: 'aw-viewerNav',
+        'data-side': 'left',
+        title: t('prev'),
+        'aria-label': t('prev'),
+        onClick: (event) => { event.stopPropagation(); moveViewer(-1) },
+      }, h(ChevronGlyph, { size: 22, direction: 'left' })),
+      panelResults.length > 1 && h('button', {
+        type: 'button',
+        className: 'aw-viewerNav',
+        'data-side': 'right',
+        title: t('next'),
+        'aria-label': t('next'),
+        onClick: (event) => { event.stopPropagation(); moveViewer(1) },
+      }, h(ChevronGlyph, { size: 22, direction: 'right' })),
+      h('div', { className: 'aw-viewerFoot' },
+        h('span', null, `${String(viewerIndex + 1)} / ${String(panelResults.length)}`),
+        h('span', { className: 'aw-spacer' }),
+        h('span', null, viewerResult.seed === null ? viewerResult.filename : `seed ${String(viewerResult.seed)}`)),
+      h('button', {
+        type: 'button',
+        className: 'aw-lightboxClose',
+        'aria-label': t('closeImage'),
+        title: t('closeImage'),
+        onClick: (event) => { event.stopPropagation(); setViewerIndex(null) },
+      }, h(CloseGlyph, { size: 18 })))
+
       return h('section', { className: 'aw-page', 'aria-label': t('title') },
         top,
         toolbar,
         body,
         overlay,
-        outputOverlay)
+        outputOverlay,
+        viewerOverlay)
     }
 
     /** The sidebar row's gallery glyph, drawn at the size the sidebar asks for. */

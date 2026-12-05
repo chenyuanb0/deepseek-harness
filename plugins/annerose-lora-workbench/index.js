@@ -616,6 +616,45 @@ async function handleGenerate(req, res) {
 }
 
 /**
+ * Raw handler for `POST /annerose-gallery/history-delete`: drop one recorded
+ * run. The image files stay on disk; only the database row goes.
+ * @param req - the POST carrying `{ id }`.
+ * @param res - the response to write the JSON result on.
+ */
+async function handleHistoryDelete(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const id = Number(body?.id)
+  if (!Number.isFinite(id) || id <= 0) {
+    writeJson(res, 400, { error: 'missing id' })
+    return
+  }
+  const history = await ensureStore()
+  if (history === null) {
+    writeJson(res, 503, { error: 'history unavailable' })
+    return
+  }
+  const removed = history.remove(Math.trunc(id))
+  if (removed === 0) {
+    writeJson(res, 404, { error: 'not found' })
+    return
+  }
+  writeJson(res, 200, { ok: true, removed })
+}
+
+/**
  * Stream one generated image back from ComfyUI's view route.
  * @param request - the read; its query names the ComfyUI output file.
  * @returns the image bytes.
@@ -1136,6 +1175,14 @@ export function apply(ctx) {
       handler: handleGenerate,
     }),
     'annerose-gallery: generation handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/history-delete`,
+      handler: handleHistoryDelete,
+    }),
+    'annerose-gallery: history delete handler',
   )
   ctx.effect(
     () => ctx.webServer.register({ kind: 'prefix', path: ROUTE, resource }),

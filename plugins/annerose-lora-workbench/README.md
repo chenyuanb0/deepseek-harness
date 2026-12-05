@@ -66,6 +66,12 @@ directories, so they survive a page reload), and clicking a thumbnail swaps the
 canvas back to it. The output index is refreshed as soon as a generation
 finishes.
 
+The strip keeps a stable newest-first order: selecting a thumbnail only changes
+what the canvas shows. Each recorded run carries a small delete button that
+removes the run from the history (the PNG file itself is left alone). The
+canvas toolbar's enlarge button opens a full-screen viewer over the strip, with
+left/right arrows and `←` / `→` to step through the recorded generations.
+
 ## History database
 
 Every run is recorded in SQLite at `D:\lora-work\workbench.db`
