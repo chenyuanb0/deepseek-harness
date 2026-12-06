@@ -1445,6 +1445,140 @@ async function trashOutput(config, image) {
   return true
 }
 
+/** List the recycle bin, newest first. */
+async function respondTrash() {
+  const config = await readConfig()
+  const found = []
+  await walkOutputs(config.trashDir, '', found, 5)
+  const items = found.map((entry) => {
+    const parts = entry.subfolder === '' ? [] : entry.subfolder.split('/')
+    return {
+      dir: parts[0] ?? '',
+      subfolder: parts.slice(1).join('/'),
+      filename: entry.filename,
+      bytes: entry.bytes,
+      mtime: new Date(entry.mtimeMs).toISOString(),
+    }
+  })
+  items.sort((left, right) => right.mtime.localeCompare(left.mtime))
+  return jsonReply({ count: items.length, items: items.slice(0, 500) })
+}
+
+/** Resolve one trashed file, refusing paths that escape the trash root. */
+async function trashPath(request) {
+  const params = new URL(request.url).searchParams
+  const config = await readConfig()
+  const dir = params.get('dir') ?? ''
+  const subfolder = params.get('subfolder') ?? ''
+  const filename = params.get('filename') ?? ''
+  if (filename === '') return undefined
+  const base = resolve(config.trashDir)
+  const target = resolve(base, dir, subfolder, filename)
+  if (target !== base && !target.startsWith(`${base}\\`) && !target.startsWith(`${base}/`)) return undefined
+  return { target, base, dir, subfolder, filename, config }
+}
+
+/** Stream one trashed image. */
+async function respondTrashImage(request) {
+  const found = await trashPath(request)
+  if (found === undefined) return failure(400, 'invalid trash path')
+  let bytes
+  try {
+    bytes = await readFile(found.target)
+  } catch {
+    return failure(404, 'image not found')
+  }
+  const type = CONTENT_TYPES.get(extname(found.target).toLowerCase()) ?? 'application/octet-stream'
+  return new Response(bytes, { headers: { 'content-type': type, 'cache-control': 'private, max-age=60' } })
+}
+
+/** Move one trashed file back to its output root. */
+async function handleTrashRestore(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const config = await readConfig()
+  const dir = typeof body?.dir === 'string' ? body.dir : ''
+  const subfolder = typeof body?.subfolder === 'string' ? body.subfolder : ''
+  const filename = typeof body?.filename === 'string' ? body.filename : ''
+  if (filename === '') {
+    writeJson(res, 400, { error: 'missing filename' })
+    return
+  }
+  const source = resolve(config.trashDir, dir, subfolder, filename)
+  const root = config.outputDirs.find(candidate => basename(candidate) === dir) ?? config.outputDirs[0]
+  if (root === undefined) {
+    writeJson(res, 503, { error: 'no output directory configured' })
+    return
+  }
+  const targetDir = join(root, subfolder)
+  await mkdir(targetDir, { recursive: true })
+  let target = join(targetDir, filename)
+  try {
+    await stat(target)
+    target = join(targetDir, `${String(Date.now())}-${filename}`)
+  } catch {
+    // Free name.
+  }
+  try {
+    await rename(source, target)
+  } catch {
+    await copyFile(source, target)
+    await unlink(source)
+  }
+  writeJson(res, 200, { ok: true })
+}
+
+/** Permanently delete one trashed file. */
+async function handleTrashPurge(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const config = await readConfig()
+  const dir = typeof body?.dir === 'string' ? body.dir : ''
+  const subfolder = typeof body?.subfolder === 'string' ? body.subfolder : ''
+  const filename = typeof body?.filename === 'string' ? body.filename : ''
+  if (filename === '') {
+    writeJson(res, 400, { error: 'missing filename' })
+    return
+  }
+  const base = resolve(config.trashDir)
+  const target = resolve(base, dir, subfolder, filename)
+  if (target !== base && !target.startsWith(`${base}\\`) && !target.startsWith(`${base}/`)) {
+    writeJson(res, 400, { error: 'invalid trash path' })
+    return
+  }
+  try {
+    await unlink(target)
+  } catch {
+    writeJson(res, 404, { error: 'not found' })
+    return
+  }
+  writeJson(res, 200, { ok: true })
+}
+
 /**
  * Answer one dataset version's images and their captions.
  * @param request - the read; `path` names the version inside the root.
@@ -1581,6 +1715,8 @@ async function respond(request, origin) {
   if (path === `${ROUTE}/sources`) return respondSources(origin)
   if (path === `${ROUTE}/scripts`) return respondScripts()
   if (path === `${ROUTE}/favorites`) return respondFavorites()
+  if (path === `${ROUTE}/trash`) return respondTrash()
+  if (path === `${ROUTE}/trash-image`) return respondTrashImage(request)
   if (path === `${ROUTE}/image`) return respondImage(request, origin)
   if (path === `${ROUTE}/status`) return respondStatus()
   if (path === `${ROUTE}/outputs`) return respondOutputs()
@@ -1671,6 +1807,22 @@ export function apply(ctx) {
       handler: handleFavoriteRemove,
     }),
     'annerose-gallery: favorite remove handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/trash-restore`,
+      handler: handleTrashRestore,
+    }),
+    'annerose-gallery: trash restore handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/trash-purge`,
+      handler: handleTrashPurge,
+    }),
+    'annerose-gallery: trash purge handler',
   )
   ctx.effect(
     () => ctx.webServer.register({ kind: 'prefix', path: ROUTE, resource }),

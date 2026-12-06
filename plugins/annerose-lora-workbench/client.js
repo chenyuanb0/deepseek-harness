@@ -263,7 +263,7 @@ window.__ModuleLoader__.load({
       return unique.join(', ')
     }
     /** Tabs of the workbench, in display order. */
-    const TABS = ['gallery', 'board', 'outputs', 'dataset', 'story', 'ideas', 'favorites']
+    const TABS = ['gallery', 'board', 'outputs', 'dataset', 'story', 'ideas', 'favorites', 'trash']
 
     /** Local key for the storyboard draft. */
     const STORY_KEY = 'annerose-workbench.story.v1'
@@ -469,6 +469,11 @@ window.__ModuleLoader__.load({
       tabDataset: 'Data',
       tabIdeas: 'Ideas',
       tabFavorites: 'Favorites',
+      tabTrash: 'Trash',
+      trashEmpty: 'Trash is empty.',
+      trashPick: 'Pick a deleted image to restore or purge it.',
+      restoreItem: 'Restore',
+      purgeItem: 'Delete permanently',
       tabLabel: 'Views',
       searchPlaceholder: 'Search prompt or tag',
       searchLabel: 'Search prompts and tags',
@@ -615,6 +620,11 @@ window.__ModuleLoader__.load({
       tabDataset: '数据',
       tabIdeas: '灵感',
       tabFavorites: '收藏',
+      tabTrash: '回收站',
+      trashEmpty: '回收站是空的。',
+      trashPick: '选一张已删除的图，可恢复或彻底删除。',
+      restoreItem: '恢复',
+      purgeItem: '彻底删除',
       tabLabel: '视图',
       searchPlaceholder: '搜索提示词或标签',
       searchLabel: '搜索提示词与标签',
@@ -1016,7 +1026,18 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    function TrashGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+    }
+
     function StarGlyph({ size, filled }) {
+
       return h('svg', {
         width: size, height: size, viewBox: '0 0 20 20', 'aria-hidden': 'true',
       },
@@ -1463,6 +1484,8 @@ window.__ModuleLoader__.load({
       const [pickedFavorite, setPickedFavorite] = useState(null)
       const [panelWidth, setPanelWidth] = useState(() => preferences.detailWidth ?? 352)
       const panelWidthRef = useRef(panelWidth)
+      const [trash, setTrash] = useState({ status: 'idle', items: [], error: '' })
+      const [pickedTrash, setPickedTrash] = useState(null)
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -1584,6 +1607,25 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => { loadFavorites() }, [loadFavorites])
+
+      const loadTrash = useCallback(() => {
+        setTrash(previous => ({ ...previous, status: 'loading', error: '' }))
+        fetch(`${ROUTE}/trash`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`.trim())
+            return response.json()
+          })
+          .then((payload) => {
+            setTrash({ status: 'done', items: Array.isArray(payload?.items) ? payload.items : [], error: '' })
+          })
+          .catch((error) => {
+            setTrash({ status: 'error', items: [], error: error instanceof Error ? error.message : String(error) })
+          })
+      }, [])
+
+      useEffect(() => {
+        if (preferences.tab === 'trash') loadTrash()
+      }, [preferences.tab, loadTrash])
 
       /** Add or remove one image in the favorites library. */
       const toggleFavoriteEntry = useCallback(async (entry) => {
@@ -2333,7 +2375,8 @@ window.__ModuleLoader__.load({
           tabButton('dataset', t('tabDataset'), LayersGlyph),
           tabButton('story', t('tabStory'), BookGlyph),
           tabButton('ideas', t('tabIdeas'), SparkGlyph),
-          tabButton('favorites', t('tabFavorites'), StarGlyph)),
+          tabButton('favorites', t('tabFavorites'), StarGlyph),
+          tabButton('trash', t('tabTrash'), TrashGlyph)),
         h('span', { className: 'aw-spacer' }),
         h('span', { className: 'aw-count' },
           t('summary', { shown: shown.length, total: records.items.length }),
@@ -3375,6 +3418,103 @@ window.__ModuleLoader__.load({
 
       const storyView = h('div', { className: 'aw-main' }, storySide, storyGrid)
 
+      const trashImageUrl = item => `${ROUTE}/trash-image?dir=${encodeURIComponent(item.dir ?? '')}`
+        + `&subfolder=${encodeURIComponent(item.subfolder ?? '')}`
+        + `&filename=${encodeURIComponent(item.filename)}&v=${encodeURIComponent(item.mtime ?? '')}`
+
+      /** Drop one entry from the local trash list without reloading it. */
+      const dropTrashItem = (item) => {
+        setTrash(previous => ({
+          ...previous,
+          items: previous.items.filter(entry => !(
+            entry.dir === item.dir
+            && entry.subfolder === item.subfolder
+            && entry.filename === item.filename)),
+        }))
+      }
+
+      /** Restore or permanently delete one trashed file. */
+      const actOnTrash = async (action, item) => {
+        try {
+          const response = await fetch(`${ROUTE}/${action}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ dir: item.dir, subfolder: item.subfolder, filename: item.filename }),
+          })
+          if (!response.ok) throw new Error(String(response.status))
+          dropTrashItem(item)
+          setPickedTrash(null)
+        } catch {
+          loadTrash()
+        }
+      }
+
+      const trashView = h('div', { className: 'aw-main' },
+        h('div', { className: 'aw-gridWrap' },
+          h('div', { className: 'aw-sideHead' },
+            h('h2', { className: 'aw-sideTitle' }, t('tabTrash')),
+            h('span', { className: 'aw-badge' }, String(trash.items.length)),
+            h('span', { className: 'aw-spacer' })),
+          trash.status === 'loading'
+            ? h(LoadingBar, { label: t('tabTrash') })
+            : trash.status === 'error'
+              ? h('div', { className: 'aw-notice' }, h('span', { className: 'aw-noticeError' }, trash.error))
+              : trash.items.length === 0
+                ? h('div', { className: 'aw-empty' }, t('trashEmpty'))
+                : h('div', { className: 'aw-grid' }, trash.items.map(item => h('div', {
+                  key: `${item.dir}/${item.subfolder}/${item.filename}`,
+                  className: 'aw-tile',
+                },
+                h('button', {
+                  type: 'button',
+                  className: 'aw-thumb',
+                  title: item.filename,
+                  'aria-current': pickedTrash !== null
+                    && pickedTrash.dir === item.dir
+                    && pickedTrash.subfolder === item.subfolder
+                    && pickedTrash.filename === item.filename ? 'true' : 'false',
+                  onClick: () => { setPickedTrash(item) },
+                }, h(PreviewImage, { src: trashImageUrl(item), alt: item.filename, t })),
+                h('div', { className: 'aw-tileId' }, h('span', { title: item.filename }, item.filename)))))),
+        h('div', {
+          className: 'aw-resizer',
+          role: 'separator',
+          'aria-orientation': 'vertical',
+          title: t('dragResize'),
+          onMouseDown: startPanelResize,
+        }),
+        h('aside', {
+          className: 'aw-panel',
+          style: { width: `${panelWidth}px` },
+          'aria-label': t('tabTrash'),
+        },
+        h('div', { className: 'aw-panelHead' },
+          h('h2', { className: 'aw-panelTitle' }, t('tabTrash')),
+          h('span', { className: 'aw-spacer' })),
+        pickedTrash === null
+          ? h('div', { className: 'aw-hint' }, h('span', null, t('trashPick')))
+          : h(React.Fragment, null,
+            h(PreviewImage, {
+              className: 'aw-datasetImage',
+              src: trashImageUrl(pickedTrash),
+              alt: pickedTrash.filename,
+              t,
+            }),
+            h('div', { className: 'aw-meta' },
+              h('span', null, pickedTrash.filename),
+              h('span', null, pickedTrash.mtime)),
+            h('div', { className: 'aw-panelActions' },
+              h('button', {
+                type: 'button',
+                className: 'aw-button',
+                onClick: () => { void actOnTrash('trash-restore', pickedTrash) },
+              }, t('restoreItem')),
+              h('button', {
+                type: 'button',
+                className: 'aw-button',
+                onClick: () => { void actOnTrash('trash-purge', pickedTrash) },
+              }, t('purgeItem'))))))
+
       const favoriteUrl = item => `${ROUTE}/output-image?dir=${encodeURIComponent(item.dir ?? '')}`
         + `&subfolder=${encodeURIComponent(item.subfolder ?? '')}`
         + `&filename=${encodeURIComponent(item.filename)}&v=${encodeURIComponent(item.createdAt ?? '')}`
@@ -3474,9 +3614,11 @@ window.__ModuleLoader__.load({
               ? storyView
               : tab === 'ideas'
                 ? ideas
-                : tab === 'favorites'
-                  ? favoritesView
-                  : grid
+                : tab === 'trash'
+                  ? trashView
+                  : tab === 'favorites'
+                    ? favoritesView
+                    : grid
 
       const activeSource = sources.find(source => source.id === preferences.source) ?? null
       const recordsLoading = records.status === 'loading'
