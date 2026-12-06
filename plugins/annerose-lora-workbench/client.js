@@ -1072,7 +1072,18 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    function ExpandGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+    }
+
     function FolderGlyph({ size }) {
+
       return h('svg', {
         width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true',
       },
@@ -1571,16 +1582,6 @@ window.__ModuleLoader__.load({
         return () => { document.removeEventListener('fullscreenchange', onChange) }
       }, [])
 
-      useEffect(() => {
-        const onDoubleClick = (event) => {
-          const target = event.target
-          if (!(target instanceof HTMLImageElement)) return
-          event.preventDefault()
-          toggleFullscreen(target.closest('.aw-lightbox') ?? target)
-        }
-        document.addEventListener('dblclick', onDoubleClick)
-        return () => { document.removeEventListener('dblclick', onDoubleClick) }
-      }, [])
       const [history, setHistory] = useState({ recordKey: '', status: 'idle', items: [] })
       const [historyTick, setHistoryTick] = useState(0)
       const [showResult, setShowResult] = useState(true)
@@ -1771,6 +1772,19 @@ window.__ModuleLoader__.load({
           body: JSON.stringify({ source }),
         }).catch(() => {})
       }, [])
+
+      /** Fullscreen the preview image inside the panel that hosts the button. */
+      const fullscreenPanel = (event) => {
+        const panel = event.currentTarget.closest('.aw-panel')
+        const img = panel === null ? null : panel.querySelector('img')
+        toggleFullscreen(img ?? panel)
+      }
+
+      /** Fullscreen the canvas stage image. */
+      const fullscreenStage = () => {
+        const stage = document.querySelector('.aw-canvas .aw-stage img')
+        toggleFullscreen(stage ?? document.querySelector('.aw-canvas .aw-stage'))
+      }
 
       /** Add or remove one image in the favorites library. */
       const toggleFavoriteEntry = useCallback(async (entry) => {
@@ -2802,6 +2816,10 @@ window.__ModuleLoader__.load({
             type: 'button', className: 'aw-iconBtn', title: t('next'), 'aria-label': t('next'),
             onClick: () => { step(1) },
           }, h(ChevronGlyph, { size: 16, direction: 'right' })),
+          h('button', {
+            type: 'button', className: 'aw-iconBtn', title: t('fullscreen'), 'aria-label': t('fullscreen'),
+            onClick: fullscreenStage,
+          }, h(ExpandGlyph, { size: 15 })),
           showResult && panelResults.length > 1 && h('button', {
             type: 'button', className: 'aw-iconBtn', title: t('prevResult'), 'aria-label': t('prevResult'),
             onClick: () => { cycleResult(-1) },
@@ -3099,7 +3117,14 @@ window.__ModuleLoader__.load({
         h('div', { className: 'aw-panelHead' },
           h('h2', { className: 'aw-panelTitle' }, t('tabOutputs')),
           h('span', { className: 'aw-spacer' }),
-          h('span', { className: 'aw-panelKicker' }, picked === null ? '' : picked.item.filename)),
+          h('span', { className: 'aw-panelKicker' }, picked === null ? '' : picked.item.filename),
+          h('button', {
+            type: 'button',
+            className: 'aw-iconBtn',
+            title: t('fullscreen'),
+            'aria-label': t('fullscreen'),
+            onClick: fullscreenPanel,
+          }, h(ExpandGlyph, { size: 15 }))),
         picked === null
           ? h('div', { className: 'aw-hint' }, h('span', null, t('outputPick')))
           : picked.status === 'loading'
@@ -3287,7 +3312,14 @@ window.__ModuleLoader__.load({
         h('div', { className: 'aw-panelHead' },
           h('h2', { className: 'aw-panelTitle' }, t('datasetTitle')),
           h('span', { className: 'aw-spacer' }),
-          h('span', { className: 'aw-panelKicker' }, pickedImage === null ? '' : pickedImage.name)),
+          h('span', { className: 'aw-panelKicker' }, pickedImage === null ? '' : pickedImage.name),
+          h('button', {
+            type: 'button',
+            className: 'aw-iconBtn',
+            title: t('fullscreen'),
+            'aria-label': t('fullscreen'),
+            onClick: fullscreenPanel,
+          }, h(ExpandGlyph, { size: 15 }))),
         pickedImage === null
           ? h('div', { className: 'aw-hint' }, h('span', null, t('datasetPick')))
           : h(React.Fragment, null,
@@ -3694,7 +3726,14 @@ window.__ModuleLoader__.load({
         },
         h('div', { className: 'aw-panelHead' },
           h('h2', { className: 'aw-panelTitle' }, t('tabTrash')),
-          h('span', { className: 'aw-spacer' })),
+          h('span', { className: 'aw-spacer' }),
+          h('button', {
+            type: 'button',
+            className: 'aw-iconBtn',
+            title: t('fullscreen'),
+            'aria-label': t('fullscreen'),
+            onClick: fullscreenPanel,
+          }, h(ExpandGlyph, { size: 15 }))),
         pickedTrash === null
           ? h('div', { className: 'aw-hint' }, h('span', null, t('trashPick')))
           : h(React.Fragment, null,
@@ -3759,7 +3798,14 @@ window.__ModuleLoader__.load({
           h('div', { className: 'aw-panelHead' },
             h('h2', { className: 'aw-panelTitle' }, t('tabFavorites')),
             h('span', { className: 'aw-spacer' }),
-            h('span', { className: 'aw-panelKicker' }, pickedFavorite === null ? '' : pickedFavorite.filename)),
+            h('span', { className: 'aw-panelKicker' }, pickedFavorite === null ? '' : pickedFavorite.filename),
+            h('button', {
+              type: 'button',
+              className: 'aw-iconBtn',
+              title: t('fullscreen'),
+              'aria-label': t('fullscreen'),
+              onClick: fullscreenPanel,
+            }, h(ExpandGlyph, { size: 15 }))),
           pickedFavorite === null
             ? h('div', { className: 'aw-hint' }, h('span', null, t('favPick')))
             : h(React.Fragment, null,
