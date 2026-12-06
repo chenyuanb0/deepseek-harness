@@ -222,11 +222,7 @@ window.__ModuleLoader__.load({
      */
     function triggerForLora(lora, configuredLora, configuredTrigger) {
       if (lora === configuredLora) return configuredTrigger === '' ? baseLoraName(lora) : configuredTrigger
-      const base = baseLoraName(lora)
-      if (configuredLora !== '' && baseLoraName(configuredLora) === base) {
-        return configuredTrigger === '' ? base : configuredTrigger
-      }
-      return base
+      return baseLoraName(lora)
     }
 
     /**
@@ -771,6 +767,7 @@ window.__ModuleLoader__.load({
       lora: '',
       strength: 0.85,
       trigger: null,
+      loraTriggers: {},
       edited: {},
       source: 'table',
       count: 1,
@@ -796,6 +793,10 @@ window.__ModuleLoader__.load({
         lora: typeof value.lora === 'string' ? value.lora : '',
         strength: Number.isFinite(value.strength) && value.strength > 0 && value.strength <= 2 ? value.strength : 0.85,
         trigger: typeof value.trigger === 'string' ? value.trigger : null,
+        loraTriggers: value.loraTriggers !== null && typeof value.loraTriggers === 'object'
+          ? Object.fromEntries(Object.entries(value.loraTriggers)
+            .filter(([key, trigger]) => key !== '' && typeof trigger === 'string'))
+          : {},
         edited: normalizeEdited(value.edited),
         source: typeof value.source === 'string' && (value.source === 'table' || value.source.startsWith('dataset:'))
           ? value.source
@@ -1449,6 +1450,10 @@ window.__ModuleLoader__.load({
       const [copied, setCopied] = useState('')
       const [zoomed, setZoomed] = useState(false)
       const [comfy, setComfy] = useState({ status: 'checking', reachable: false, comfyUrl: '', lora: '', loras: [], trigger: '' })
+      const activeLora = preferences.lora === '' ? comfy.lora : preferences.lora
+      const activeTrigger = preferences.trigger !== null && preferences.trigger !== ''
+        ? preferences.trigger
+        : triggerForLora(activeLora, comfy.lora, comfy.trigger)
       const [run, setRun] = useState({ status: 'idle', error: '', images: [], at: 0, forId: '' })
       const [sessionItems, setSessionItems] = useState([])
       const [viewingFile, setViewingFile] = useState('')
@@ -1889,7 +1894,7 @@ window.__ModuleLoader__.load({
           height: item.height,
           lora: preferences.lora,
           strength: preferences.strength,
-          trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
+          trigger: activeTrigger,
           count: preferences.count,
         }
         const lockedSeed = Number(preferences.seed)
@@ -1941,7 +1946,7 @@ window.__ModuleLoader__.load({
             error: error instanceof Error ? error.message : String(error),
           }))
         })
-      }, [selected, run.status, preferences.edited, preferences.lora, preferences.strength, preferences.trigger, preferences.count, preferences.seed, preferences.seedLock, preferences.source, comfy.trigger, comfy.lora, loadOutputs, refresh])
+      }, [selected, run.status, preferences.edited, preferences.lora, preferences.strength, preferences.trigger, preferences.count, preferences.seed, preferences.seedLock, preferences.source, comfy.trigger, comfy.lora, activeTrigger, loadOutputs, refresh])
 
       const searchTag = useCallback((tag) => {
         setPreferences(previous => ({ ...previous, query: tag, tab: 'board' }))
@@ -1987,7 +1992,7 @@ window.__ModuleLoader__.load({
             height: item.height,
             lora: preferences.lora,
             strength: preferences.strength,
-            trigger: preferences.trigger === null ? comfy.trigger : preferences.trigger,
+            trigger: activeTrigger,
           }),
         }).then(async (response) => {
           const payload = await response.json().catch(() => ({}))
@@ -2014,7 +2019,7 @@ window.__ModuleLoader__.load({
             seed: null,
           })
         })
-      }, [preferences.lora, preferences.strength, preferences.trigger, comfy.trigger, loadOutputs])
+      }, [preferences.lora, preferences.strength, preferences.trigger, comfy.trigger, activeTrigger, loadOutputs])
 
       /** Effective LoRA settings for the storyboard: its own, else the workbench's. */
       const storyLora = story.lora === ''
@@ -2654,7 +2659,7 @@ window.__ModuleLoader__.load({
           comfy,
           lora: preferences.lora,
           strength: preferences.strength,
-          trigger: preferences.trigger,
+          trigger: activeTrigger,
           count: preferences.count,
           seed: preferences.seed,
           seedLock: preferences.seedLock,
@@ -2670,9 +2675,23 @@ window.__ModuleLoader__.load({
           onToggleFavorite: toggleFavorite,
           onSearchTag: searchTag,
           onGenerate: generate,
-          onLora: (value) => { setPreferences(previous => ({ ...previous, lora: value })) },
+          onLora: (value) => {
+            setPreferences(previous => ({
+              ...previous,
+              lora: value,
+              trigger: previous.loraTriggers[value] ?? triggerForLora(value, comfy.lora, comfy.trigger),
+            }))
+          },
           onStrength: (value) => { setPreferences(previous => ({ ...previous, strength: value })) },
-          onTrigger: (value) => { setPreferences(previous => ({ ...previous, trigger: value })) },
+          onTrigger: (value) => {
+            setPreferences(previous => ({
+              ...previous,
+              trigger: value,
+              loraTriggers: value === ''
+                ? previous.loraTriggers
+                : { ...previous.loraTriggers, [currentLora]: value },
+            }))
+          },
           onEditPrompt: (value) => {
             const id = selected.id
             setPreferences(previous => ({
