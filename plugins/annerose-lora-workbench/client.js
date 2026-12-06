@@ -1548,6 +1548,12 @@ window.__ModuleLoader__.load({
       const [historyTick, setHistoryTick] = useState(0)
       const [showResult, setShowResult] = useState(true)
       const [outputs, setOutputs] = useState({ status: 'idle', items: [], error: '' })
+      const outputLoraChoices = useMemo(
+        () => [...new Set(outputs.items
+          .map(item => item.lora)
+          .filter(name => typeof name === 'string' && name !== ''))].sort(),
+        [outputs.items],
+      )
       const [picked, setPicked] = useState(null)
       const [outputZoom, setOutputZoom] = useState(false)
       const [outputOnlyCurrent, setOutputOnlyCurrent] = useState(false)
@@ -2505,18 +2511,28 @@ window.__ModuleLoader__.load({
         }, h(CloseGlyph, { size: 14 }), h('span', null, t('close'))))
 
       const toolbar = h('div', { className: 'aw-toolbar' },
-        sources.length > 0 && h('select', {
-          className: 'aw-select aw-sourceSelect',
-          value: preferences.source,
-          'aria-label': t('sourceLabel'),
-          title: t('sourceLabel'),
-          onChange: (event) => {
-            const value = event.target.value
-            setPreferences(previous => ({ ...previous, source: value, selectedId: null }))
+        tab === 'outputs'
+          ? h('select', {
+            className: 'aw-select aw-sourceSelect',
+            value: outputLora,
+            'aria-label': t('loraLabel'),
+            title: t('loraLabel'),
+            onChange: (event) => { setOutputLora(event.target.value) },
           },
-        }, sources.map(source => h('option', { key: source.id, value: source.id },
-          `${source.label} · ${String(source.count)}`))),
-        h('button', {
+          h('option', { value: '' }, t('allLoras')),
+          outputLoraChoices.map(name => h('option', { key: name, value: name }, name)))
+          : sources.length > 0 && h('select', {
+            className: 'aw-select aw-sourceSelect',
+            value: preferences.source,
+            'aria-label': t('sourceLabel'),
+            title: t('sourceLabel'),
+            onChange: (event) => {
+              const value = event.target.value
+              setPreferences(previous => ({ ...previous, source: value, selectedId: null }))
+            },
+          }, sources.map(source => h('option', { key: source.id, value: source.id },
+            `${source.label} · ${String(source.count)}`))),
+        tab !== 'outputs' && h('button', {
           type: 'button',
           className: 'aw-button',
           title: t('reveal'),
@@ -2882,9 +2898,6 @@ window.__ModuleLoader__.load({
         () => new Set(favoriteImages.map(item => `${item.dir}/${item.subfolder}/${item.filename}`)),
         [favoriteImages],
       )
-      const outputLoras = useMemo(() => [...new Set(outputs.items
-        .map(item => item.lora)
-        .filter(value => typeof value === 'string' && value !== ''))].sort(), [outputs.items])
       const outputTerms = useMemo(
         () => outputQuery.trim().toLowerCase().split(/\s+/u).filter(term => term !== ''),
         [outputQuery],
@@ -3160,14 +3173,6 @@ window.__ModuleLoader__.load({
                 title: t('clearSearch'),
                 onClick: () => { setOutputQuery('') },
               }, h(CloseGlyph, { size: 12 }))),
-            outputLoras.length > 0 && h('select', {
-              className: 'aw-select aw-sourceSelect',
-              value: outputLora,
-              'aria-label': t('loraLabel'),
-              onChange: (event) => { setOutputLora(event.target.value) },
-            },
-            h('option', { value: '' }, t('allLoras')),
-            outputLoras.map(name => h('option', { key: name, value: name }, name))),
             h('select', {
               className: 'aw-select aw-sourceSelect',
               value: outputSort,
