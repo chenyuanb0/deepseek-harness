@@ -1392,7 +1392,19 @@ async function respondScripts() {
 async function respondFavorites() {
   const history = await ensureStore()
   if (history === null) return jsonReply({ favorites: [] })
-  return jsonReply({ favorites: history.listFavorites(500) })
+  const config = await readConfig()
+  const favorites = []
+  for (const item of history.listFavorites(500)) {
+    const target = outputPathOf(config, item)
+    if (target === null) continue
+    try {
+      await stat(target)
+      favorites.push(item)
+    } catch {
+      // A favorite whose file is gone is simply not listed.
+    }
+  }
+  return jsonReply({ favorites })
 }
 
 /**
@@ -1561,6 +1573,16 @@ async function trashOutput(config, image) {
     await unlink(source)
   }
   return true
+}
+
+/** Resolve the on-disk path of one generated image, or null when unknown. */
+function outputPathOf(config, image) {
+  const root = config.outputDirs.find(candidate => basename(candidate) === image.dir)
+  if (root === undefined) return null
+  let relative = String(image.subfolder ?? '').replace(/\\/gu, '/')
+  if (relative === image.dir) relative = ''
+  else if (relative.startsWith(`${image.dir}/`)) relative = relative.slice(image.dir.length + 1)
+  return resolve(root, relative, image.filename)
 }
 
 /** List the recycle bin, newest first. */
@@ -1818,7 +1840,28 @@ async function respondHistory(request) {
   const history = await ensureStore()
   if (history === null) return jsonReply({ count: 0, total: 0, records: [] })
   const records = history.list(record, limit)
-  return jsonReply({ count: records.length, total: history.count(), records })
+  const config = await readConfig()
+  const kept = []
+  for (const item of records) {
+    const images = []
+    for (const image of item.images ?? []) {
+      const target = outputPathOf(config, image)
+      if (target === null) continue
+      try {
+        await stat(target)
+        images.push(image)
+      } catch {
+        // The file was deleted outside the workbench.
+      }
+    }
+    if (images.length === 0 && (item.images ?? []).length > 0) {
+      // Every file of this run is gone, so the row has nothing left to show.
+      history.remove(item.id)
+      continue
+    }
+    kept.push({ ...item, images })
+  }
+  return jsonReply({ count: kept.length, total: history.count(), records: kept })
 }
 
 /**
