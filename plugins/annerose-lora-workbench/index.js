@@ -845,7 +845,7 @@ async function runGeneration(input) {
     promptId,
     generationId: historyId,
     recordKey: typeof input.id === 'string' ? input.id : null,
-    count,
+    count: graph['5'].inputs.batch_size,
     startedAt,
   }
   try {
