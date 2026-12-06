@@ -289,6 +289,8 @@ window.__ModuleLoader__.load({
 .aw-scenePrompt{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-primary);max-height:64px;overflow:auto;overflow-wrap:anywhere}
 .aw-sceneZh{margin:0;font-size:11px;line-height:1.6;color:var(--dsw-alias-label-secondary);max-height:54px;overflow:auto}
 .aw-sceneActions{display:flex;justify-content:flex-end}
+.aw-sceneStar{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.aw-sceneStar[data-on="true"]{color:#f4b64a}
 .aw-sceneSource{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);max-height:48px;overflow:auto;overflow-wrap:anywhere}
 .aw-scenePromptEdit{min-height:70px;max-height:130px;font-size:11px;line-height:1.55;padding:6px 7px}
 .aw-thumbEmpty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:8px;color:var(--dsw-alias-label-secondary);font-size:11px;text-align:center;overflow:hidden}
@@ -1337,6 +1339,7 @@ window.__ModuleLoader__.load({
       const [storyBusy, setStoryBusy] = useState(false)
       const [storyError, setStoryError] = useState('')
       const [library, setLibrary] = useState([])
+      const [storyFavOnly, setStoryFavOnly] = useState(false)
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -1921,6 +1924,16 @@ window.__ModuleLoader__.load({
         }))
       }, [])
 
+      /** Star or unstar one storyboard shot. */
+      const toggleSceneFavorite = useCallback((index) => {
+        setStory(previous => ({
+          ...previous,
+          scenes: previous.scenes.map((scene, at) => (at === index
+            ? { ...scene, favorite: scene.favorite !== true }
+            : scene)),
+        }))
+      }, [])
+
       /** Ask the model for a shot list from the selected theme and keywords. */
       const generateScript = useCallback(async () => {
         if (storyBusy || storyRunning) return
@@ -2159,6 +2172,20 @@ window.__ModuleLoader__.load({
           h('h2', { className: 'aw-sideTitle' }, t('records')),
           h('span', { className: 'aw-badge' }, String(shown.length)),
           h('span', { className: 'aw-spacer' })),
+        library.length === 0 ? null : h('div', { className: 'aw-storyLib' },
+          h('select', {
+            className: 'aw-select',
+            value: preferences.source.startsWith('script:') ? preferences.source.slice('script:'.length) : '',
+            'aria-label': t('storyLibrary'),
+            onChange: (event) => {
+              const id = event.target.value
+              if (id === '') return
+              setPreferences(previous => ({ ...previous, source: `script:${id}`, selectedId: null }))
+            },
+          },
+          h('option', { value: '' }, t('storyLibrary')),
+          library.map(item => h('option', { key: item.id, value: item.id },
+            `${typeof item.title === 'string' && item.title !== '' ? item.title : '未命名'} · ${String(Array.isArray(item.scenes) ? item.scenes.length : 0)}`)))),
         list)
 
       const sessionResults = selected === null
@@ -2752,6 +2779,15 @@ window.__ModuleLoader__.load({
       const sceneCard = (scene, index) => h('div', { key: index, className: 'aw-scene' },
         h('div', { className: 'aw-sceneHead' },
           h('span', { className: 'aw-sceneNo' }, `#${String(index + 1)}`),
+          h('button', {
+            type: 'button',
+            className: 'aw-sceneStar',
+            'data-on': scene.favorite === true ? 'true' : 'false',
+            'aria-pressed': scene.favorite === true ? 'true' : 'false',
+            'aria-label': scene.favorite === true ? t('favoriteRemove') : t('favoriteAdd'),
+            title: scene.favorite === true ? t('favoriteRemove') : t('favoriteAdd'),
+            onClick: () => { toggleSceneFavorite(index) },
+          }, h(StarGlyph, { size: 13, filled: scene.favorite === true })),
           h('span', { className: 'aw-spacer' }),
           h('span', { className: 'aw-count' }, scene.status === 'done'
             ? (scene.seed === null ? t('generatedImage') : `seed ${String(scene.seed)}`)
@@ -2937,15 +2973,27 @@ window.__ModuleLoader__.load({
             })),
           storyError === '' ? null : h('p', { className: 'aw-noticeError' }, storyError)))
 
+      const storyFavorites = story.scenes.filter(scene => scene.favorite === true)
+      const visibleScenes = story.scenes
+        .map((scene, index) => ({ scene, index }))
+        .filter(entry => !storyFavOnly || entry.scene.favorite === true)
+
       const storyGrid = h('div', { className: 'aw-gridWrap' },
         h('div', { className: 'aw-sideHead' },
           h('h2', { className: 'aw-sideTitle' }, t('storyBoard')),
+          h('button', {
+            type: 'button',
+            className: 'aw-chip',
+            'aria-pressed': storyFavOnly ? 'true' : 'false',
+            onClick: () => { setStoryFavOnly(value => !value) },
+          }, h(StarGlyph, { size: 13, filled: storyFavOnly }),
+          h('span', null, `${t('favoritesOnly')} ${String(storyFavorites.length)}`)),
           h('span', { className: 'aw-spacer' }),
           story.title === '' ? null : h('span', { className: 'aw-count' }, story.title)),
         storyRunning ? h(LoadingBar, { label: t('storyGenerating', { done: storyProgress, total: story.scenes.length }) }) : null,
-        story.scenes.length === 0
+        visibleScenes.length === 0
           ? h('div', { className: 'aw-empty' }, t('storyEmpty'))
-          : h('div', { className: 'aw-storyGrid' }, story.scenes.map(sceneCard)))
+          : h('div', { className: 'aw-storyGrid' }, visibleScenes.map(entry => sceneCard(entry.scene, entry.index))))
 
       const storyView = h('div', { className: 'aw-main' }, storySide, storyGrid)
       const body = tab === 'board'

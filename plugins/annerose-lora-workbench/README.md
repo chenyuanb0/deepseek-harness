@@ -107,6 +107,11 @@ the workbench settings. The trigger is prefixed to every derived prompt (unless
 the line already carries it), so the prompt cards show exactly what the model
 receives.
 
+Each shot can be starred, and the storyboard header filters to the starred
+shots. The workbench's left panel also carries a script picker, mirroring the
+storyboard's own library list: choosing a script switches the workbench source
+to that script's shots.
+
 The palette above the script box offers themes and keywords (setting, outfit,
 act, mood, camera). Pick a few, set the shot count, and **AI writes script
 (AI 写剧本)** asks the configured text model for a shot list: each scene comes
