@@ -121,6 +121,12 @@ tab is that library — a grid of the copied images with a detail panel to read
 and copy the prompt and to remove the entry. Removing a favorite never deletes
 the image file.
 
+Deleting a run no longer erases the PNG: the file is moved to
+`D:\Comfy-Desktop\ComfyUI-Shared\output\_trash` under the same root/subfolder
+layout, while the history row is removed. The outputs and favorites views have
+a draggable divider before their detail panel, and the panel width is
+remembered per browser.
+
 The palette above the script box offers themes and keywords (setting, outfit,
 act, mood, camera). Pick a few, set the shot count, and **AI writes script
 (AI 写剧本)** asks the configured text model for a shot list: each scene comes

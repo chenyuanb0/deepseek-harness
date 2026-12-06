@@ -17,7 +17,7 @@
  *
  * @module @dsh-local/view-e175104a-dea8-4a4a-a4d5-f6887820fd36
  */
-import { open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -50,6 +50,7 @@ const DEFAULT_CONFIG = {
   prefix: 'annerose-workbench',
   datasetRoot: 'D:\\lora-work\\dataset',
   dbPath: 'D:\\lora-work\\workbench.db',
+  trashDir: 'D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\_trash',
   scriptsFile: 'D:\\lora-work\\scripts.json',
   llmProvider: 'deepseek-official',
   llmModel: 'deepseek-flash',
@@ -727,24 +728,15 @@ async function handleHistoryDelete(req, res) {
     return
   }
   const config = await readConfig()
-  let deletedFiles = 0
+  let movedFiles = 0
   for (const image of result.images) {
-    const root = config.outputDirs.find(candidate => basename(candidate) === image.dir)
-    if (root === undefined) continue
-    let relative = String(image.subfolder ?? '').replace(/\\/gu, '/')
-    if (relative === image.dir) relative = ''
-    else if (relative.startsWith(`${image.dir}/`)) relative = relative.slice(image.dir.length + 1)
-    const base = resolve(root)
-    const target = resolve(base, relative, image.filename)
-    if (target !== base && !target.startsWith(`${base}\\`) && !target.startsWith(`${base}/`)) continue
     try {
-      await unlink(target)
-      deletedFiles += 1
+      if (await trashOutput(config, image)) movedFiles += 1
     } catch {
       // A file already gone is not a failure: the history row is what we own.
     }
   }
-  writeJson(res, 200, { ok: true, removed: result.removed, files: deletedFiles })
+  writeJson(res, 200, { ok: true, removed: result.removed, files: movedFiles, trash: config.trashDir })
 }
 
 /**
@@ -1417,6 +1409,40 @@ async function recordSceneImage(recordId, image, seed) {
   }
   script.updatedAt = new Date().toISOString()
   await writeScripts(scripts)
+}
+
+/**
+ * Move one generated file into the recycle-bin directory instead of deleting
+ * it. The output-root layout is preserved below the trash root.
+ * @param config - worker settings.
+ * @param image - the file's root, subfolder and name.
+ * @returns true when the file was moved.
+ */
+async function trashOutput(config, image) {
+  const root = config.outputDirs.find(candidate => basename(candidate) === image.dir)
+  if (root === undefined) return false
+  let relative = String(image.subfolder ?? '').replace(/\\/gu, '/')
+  if (relative === image.dir) relative = ''
+  else if (relative.startsWith(`${image.dir}/`)) relative = relative.slice(image.dir.length + 1)
+  const base = resolve(root)
+  const source = resolve(base, relative, image.filename)
+  if (source !== base && !source.startsWith(`${base}\\`) && !source.startsWith(`${base}/`)) return false
+  const targetDir = join(config.trashDir, image.dir, relative)
+  await mkdir(targetDir, { recursive: true })
+  let target = join(targetDir, image.filename)
+  try {
+    await stat(target)
+    target = join(targetDir, `${String(Date.now())}-${image.filename}`)
+  } catch {
+    // No file at the target name yet.
+  }
+  try {
+    await rename(source, target)
+  } catch {
+    await copyFile(source, target)
+    await unlink(source)
+  }
+  return true
 }
 
 /**

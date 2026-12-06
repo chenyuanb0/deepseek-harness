@@ -356,6 +356,8 @@ window.__ModuleLoader__.load({
 .aw-thumbEmpty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:8px;color:var(--dsw-alias-label-secondary);font-size:11px;text-align:center;overflow:hidden}
 .aw-rowEmpty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:var(--dsw-alias-label-secondary);font-size:10px;overflow:hidden}
 .aw-imgBroken{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:6px;color:var(--dsw-alias-label-secondary);font-size:11px;text-align:center;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
+.aw-resizer{flex:none;width:5px;cursor:col-resize;background:transparent;transition:background .15s ease}
+.aw-resizer:hover{background:var(--dsw-alias-border-l2)}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -590,6 +592,7 @@ window.__ModuleLoader__.load({
       savePreset: 'Save preset',
       presetName: 'Preset name',
       presetDefault: 'New preset',
+      dragResize: 'Drag to resize',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -735,6 +738,7 @@ window.__ModuleLoader__.load({
       savePreset: '存为预设',
       presetName: '预设名称',
       presetDefault: '新预设',
+      dragResize: '拖动调整宽度',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -763,6 +767,7 @@ window.__ModuleLoader__.load({
       seedLock: false,
       seed: '',
       outputFavorites: [],
+      detailWidth: 352,
     }
 
     /**
@@ -791,6 +796,9 @@ window.__ModuleLoader__.load({
         outputFavorites: Array.isArray(value.outputFavorites)
           ? value.outputFavorites.filter(key => typeof key === 'string')
           : [],
+        detailWidth: Number.isFinite(value.detailWidth)
+          ? Math.min(800, Math.max(240, Math.trunc(value.detailWidth)))
+          : 352,
       }
     }
 
@@ -1453,6 +1461,8 @@ window.__ModuleLoader__.load({
       const [presets, setPresets] = useState(readPresets)
       const [favoriteImages, setFavoriteImages] = useState([])
       const [pickedFavorite, setPickedFavorite] = useState(null)
+      const [panelWidth, setPanelWidth] = useState(() => preferences.detailWidth ?? 352)
+      const panelWidthRef = useRef(panelWidth)
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -2767,6 +2777,25 @@ window.__ModuleLoader__.load({
         })
       }, [outputs.items, bulkKeys])
 
+      /** Drag the divider to resize the right-hand detail panel. */
+      const startPanelResize = useCallback((event) => {
+        event.preventDefault()
+        const startX = event.clientX
+        const startWidth = panelWidthRef.current
+        const onMove = (moveEvent) => {
+          const next = Math.min(820, Math.max(240, startWidth - (moveEvent.clientX - startX)))
+          panelWidthRef.current = next
+          setPanelWidth(next)
+        }
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove)
+          window.removeEventListener('mouseup', onUp)
+          setPreferences(previous => ({ ...previous, detailWidth: panelWidthRef.current }))
+        }
+        window.addEventListener('mousemove', onMove)
+        window.addEventListener('mouseup', onUp)
+      }, [])
+
       const outputGrid = outputs.status === 'loading'
         ? h(LoadingBar, { label: t('loadingRecords', { label: t('tabOutputs') }) })
         : outputs.status === 'error'
@@ -2818,7 +2847,11 @@ window.__ModuleLoader__.load({
             }))
 
       const outputMeta = picked === null ? null : picked.meta
-      const outputPanel = h('aside', { className: 'aw-panel', 'aria-label': t('tabOutputs') },
+      const outputPanel = h('aside', {
+        className: 'aw-panel',
+        style: { width: `${panelWidth}px` },
+        'aria-label': t('tabOutputs'),
+      },
         h('div', { className: 'aw-panelHead' },
           h('h2', { className: 'aw-panelTitle' }, t('tabOutputs')),
           h('span', { className: 'aw-spacer' }),
@@ -2962,6 +2995,13 @@ window.__ModuleLoader__.load({
             }, h(StarGlyph, { size: 13, filled: outputFavoritesOnly }),
             h('span', null, `${t('favoritesOnly')} ${String(outputFavorites.size)}`))),
           outputGrid),
+        h('div', {
+          className: 'aw-resizer',
+          role: 'separator',
+          'aria-orientation': 'vertical',
+          title: t('dragResize'),
+          onMouseDown: startPanelResize,
+        }),
         outputPanel)
 
       const datasetRows = dataset.folders.map(folder => h('div', { key: folder.name, className: 'aw-dsGroup' },
@@ -3360,7 +3400,18 @@ window.__ModuleLoader__.load({
             }, h(PreviewImage, { src: favoriteUrl(item), alt: item.filename, t })),
             h('div', { className: 'aw-tileId' },
               h('span', null, typeof item.prompt === 'string' && item.prompt !== '' ? item.prompt.slice(0, 24) : item.filename)))))),
-        h('aside', { className: 'aw-panel', 'aria-label': t('tabFavorites') },
+        h('div', {
+          className: 'aw-resizer',
+          role: 'separator',
+          'aria-orientation': 'vertical',
+          title: t('dragResize'),
+          onMouseDown: startPanelResize,
+        }),
+        h('aside', {
+          className: 'aw-panel',
+          style: { width: `${panelWidth}px` },
+          'aria-label': t('tabFavorites'),
+        },
           h('div', { className: 'aw-panelHead' },
             h('h2', { className: 'aw-panelTitle' }, t('tabFavorites')),
             h('span', { className: 'aw-spacer' }),

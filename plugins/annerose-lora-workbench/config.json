@@ -17,6 +17,7 @@
   "llmProvider": "deepseek-official",
   "llmModel": "deepseek-flash",
   "dbPath": "D:\\lora-work\\workbench.db",
+  "trashDir": "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\_trash",
   "outputDirs": [
     "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose-workbench",
     "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose"
