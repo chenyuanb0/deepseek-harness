@@ -385,6 +385,7 @@ window.__ModuleLoader__.load({
 .aw-segBtn{flex:1;height:26px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
 .aw-segBtn[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .aw-rows{flex:1;min-height:0;overflow:auto;padding:2px 8px 16px;scrollbar-gutter:stable}
+.aw-listScroll{flex:1;min-height:0;overflow:auto;padding:2px 8px 16px}
 .aw-row{box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;padding:5px 6px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
 .aw-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .aw-row[aria-current="true"]{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1px var(--dsw-alias-brand-primary)}
@@ -2576,20 +2577,22 @@ window.__ModuleLoader__.load({
 
       const list = notice !== null
         ? h('div', { className: 'aw-listScroll' }, notice)
-        : h('div', { className: 'aw-listScroll' },
-          h('div', { className: 'aw-rows', role: 'list' }, shownPage.map(item => h(RecordRow, {
+        : h('div', { className: 'aw-rows', role: 'list' }, [
+          ...shownPage.map(item => h(RecordRow, {
             key: item.id,
             item,
             selected: selected !== null && item.id === selected.id,
             favorite: favorites.has(item.id),
             onOpen: openRecord,
             t,
-          }))),
+          })),
           moreCount > 0 ? h('button', {
+            key: 'more',
             type: 'button',
             className: 'aw-more',
             onClick: () => { setListLimit(value => value + 200) },
-          }, t('loadMore', { count: moreCount })) : null)
+          }, t('loadMore', { count: moreCount })) : null,
+        ].filter(Boolean))
 
       const side = h('div', { className: 'aw-side' },
         h('div', { className: 'aw-sideHead' },
