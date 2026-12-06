@@ -4,6 +4,8 @@
   "lora": "annerose_vajra_v1.safetensors",
   "loraStrength": 0.85,
   "trigger": "annerose_vajra",
+  "extraNegative": "patreon_username, patreon logo, patreon, watermark, signature, text, logo, username, url, artist_name",
+  "stripTags": ["patreon_username", "patreon", "watermark", "signature", "artist_name", "username", "url"],
   "steps": 26,
   "cfg": 5.5,
   "sampler": "euler_ancestral",

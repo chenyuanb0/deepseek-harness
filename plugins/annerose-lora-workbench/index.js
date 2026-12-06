@@ -45,6 +45,8 @@ const DEFAULT_CONFIG = {
   scheduler: 'normal',
   timeoutMs: 180000,
   negative: 'bad quality, worst quality, worst detail, sketch, censor, child, loli, petite, text, watermark',
+  extraNegative: 'patreon_username, patreon logo, patreon, watermark, signature, text, logo, username, url, artist_name',
+  stripTags: ['patreon_username', 'patreon', 'watermark', 'signature', 'artist_name', 'username', 'url'],
   prefix: 'annerose-workbench',
   datasetRoot: 'D:\\lora-work\\dataset',
   dbPath: 'D:\\lora-work\\workbench.db',
@@ -375,13 +377,22 @@ function buildWorkflow(config, input) {
     ? input.strength
     : config.loraStrength
   const trigger = typeof input.trigger === 'string' ? input.trigger.trim() : config.trigger
-  const basePrompt = typeof input.prompt === 'string' ? input.prompt : ''
+  const stripTags = new Set((Array.isArray(config.stripTags) ? config.stripTags : [])
+    .map(tag => String(tag).toLowerCase()))
+  const basePrompt = (typeof input.prompt === 'string' ? input.prompt : '')
+    .split(',')
+    .map(tag => tag.trim())
+    .filter(tag => tag !== '' && !stripTags.has(tag.toLowerCase().split(':')[0].trim()))
+    .join(', ')
   const positive = trigger !== '' && !basePrompt.toLowerCase().includes(trigger.toLowerCase())
     ? `${trigger}, ${basePrompt}`
     : basePrompt
-  const negative = typeof input.negative === 'string' && input.negative !== ''
-    ? input.negative
-    : config.negative
+  const negativeTags = []
+  for (const part of `${typeof input.negative === 'string' && input.negative !== '' ? input.negative : config.negative},${config.extraNegative ?? ''}`.split(',')) {
+    const tag = part.trim()
+    if (tag !== '' && !negativeTags.some(existing => existing.toLowerCase() === tag.toLowerCase())) negativeTags.push(tag)
+  }
+  const negative = negativeTags.join(', ')
   const label = String(input.id ?? 'record').replace(/[^a-z0-9._-]+/giu, '-').slice(0, 80)
   const tags = `${config.prefix}/${new Date().toISOString().slice(0, 10)}/${label}`
   const frame = frameSize(input.width, input.height)
