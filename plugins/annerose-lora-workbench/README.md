@@ -148,6 +148,20 @@ script also appears in the workbench **Source (数据源)** selector as
 frames, edit a shot's prompt and regenerate it there, and the new image is
 written back into that scene's entry.
 
+## Reference generation, live progress and paging
+
+- **Reference (参考图)**: with a raw original or a table record selected, tick
+  the reference box to run the sampler through IP-Adapter
+  (`ip-adapter-plus_sdxl_vit-h`) with the record's image; the strength slider
+  controls how strongly the reference pulls. The image is uploaded into
+  ComfyUI's input folder for the run.
+- While a run is sampling, the panel polls `/active` and shows the elapsed
+  seconds (plus the queue position when ComfyUI reports one).
+- The record list and gallery show 150 items first; **Show more** adds the next
+  200, so a 676-image raw folder stays responsive.
+- `npm run check` runs syntax checks and `npm test` also runs the history-store
+  harness in `../tools/test_history2.mjs`.
+
 ## History database
 
 Every run is recorded in SQLite at `D:\lora-work\workbench.db`

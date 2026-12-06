@@ -48,6 +48,9 @@ const DEFAULT_CONFIG = {
   negative: 'bad quality, worst quality, worst detail, sketch, censor, child, loli, petite, text, watermark',
   extraNegative: 'patreon_username, patreon logo, patreon, watermark, signature, text, logo, username, url, artist_name',
   stripTags: ['patreon_username', 'patreon', 'watermark', 'signature', 'artist_name', 'username', 'url'],
+  ipadapter: 'ip-adapter-plus_sdxl_vit-h.safetensors',
+  clipVision: 'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors',
+  referenceWeight: 0.6,
   prefix: 'annerose-workbench',
   datasetRoot: 'D:\\lora-work\\dataset',
   dbPath: 'D:\\lora-work\\workbench.db',
@@ -215,8 +218,8 @@ async function respondItems(request, origin) {
         tags: [],
         prompt,
         negative: '',
-        width: null,
-        height: null,
+        width: 832,
+        height: 1216,
         imageUrl: `${ROUTE}/raw-image?root=${encodeURIComponent(id)}&path=${encodeURIComponent(relative)}`,
       }
     }))
@@ -333,6 +336,9 @@ let storeInit
 let backfilled = false
 /** Host context, kept so the script handler can reach the model service. */
 let pluginCtx
+
+/** The run ComfyUI is currently sampling for this workbench, if any. */
+let activeRun = null
 
 /** Stream one image from a configured raw-originals directory. */
 async function respondRawImage(request) {
@@ -473,7 +479,7 @@ function frameSize(width, height) {
  * @param input - the record's prompt and requested frame.
  * @returns the graph posted to ComfyUI.
  */
-function buildWorkflow(config, input) {
+function buildWorkflow(config, input, reference = null) {
   const seed = Number.isFinite(input.seed)
     ? Math.trunc(input.seed)
     : Math.floor(Math.random() * 2147483647)
@@ -504,9 +510,7 @@ function buildWorkflow(config, input) {
   const label = String(input.id ?? 'record').replace(/[^a-z0-9._-]+/giu, '-').slice(0, 80)
   const tags = `${config.prefix}/${new Date().toISOString().slice(0, 10)}/${label}`
   const frame = frameSize(input.width, input.height)
-  return {
-    seed,
-    graph: {
+  const graph = {
       4: {
         class_type: 'CheckpointLoaderSimple',
         _meta: { title: 'checkpoint' },
@@ -564,8 +568,45 @@ function buildWorkflow(config, input) {
         _meta: { title: 'save' },
         inputs: { filename_prefix: tags, images: ['8', 0] },
       },
-    },
   }
+  if (reference !== null) {
+    const weight = Number.isFinite(reference.weight)
+      ? Math.min(1.5, Math.max(0.1, reference.weight))
+      : (Number.isFinite(config.referenceWeight) ? config.referenceWeight : 0.6)
+    graph[30] = {
+      class_type: 'LoadImage',
+      _meta: { title: 'reference image' },
+      inputs: { image: reference.name },
+    }
+    graph[31] = {
+      class_type: 'CLIPVisionLoader',
+      _meta: { title: 'clip vision' },
+      inputs: { clip_name: config.clipVision ?? 'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors' },
+    }
+    graph[32] = {
+      class_type: 'IPAdapterModelLoader',
+      _meta: { title: 'ipadapter' },
+      inputs: { ipadapter_file: config.ipadapter ?? 'ip-adapter-plus_sdxl_vit-h.safetensors' },
+    }
+    graph[33] = {
+      class_type: 'IPAdapterAdvanced',
+      _meta: { title: 'reference strength' },
+      inputs: {
+        model: ['20', 0],
+        ipadapter: ['32', 0],
+        image: ['30', 0],
+        clip_vision: ['31', 0],
+        weight,
+        weight_type: 'linear',
+        combine_embeds: 'concat',
+        start_at: 0,
+        end_at: 1,
+        embeds_scaling: 'V only',
+      },
+    }
+    graph[3].inputs.model = ['33', 0]
+  }
+  return { seed, graph }
 }
 
 /** JSON reply helper. */
@@ -574,6 +615,38 @@ function jsonReply(value, status = 200) {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
   })
+}
+
+/** Report the currently sampling run, for the panel's live timer. */
+async function respondActive() {
+  if (activeRun === null) return jsonReply({ active: null })
+  const config = await readConfig()
+  let running = false
+  let position = null
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort() }, 1500)
+    const response = await fetch(`${config.comfyUrl}/queue`, { signal: controller.signal })
+    clearTimeout(timer)
+    if (response.ok) {
+      const queue = await response.json()
+      const runningIds = Array.isArray(queue?.queue_running)
+        ? queue.queue_running.map(entry => (Array.isArray(entry) ? entry[1] : undefined))
+        : []
+      const pendingIds = Array.isArray(queue?.queue_pending)
+        ? queue.queue_pending.map(entry => (Array.isArray(entry) ? entry[1] : undefined))
+        : []
+      if (runningIds.includes(activeRun.promptId)) {
+        running = true
+      } else {
+        const at = pendingIds.indexOf(activeRun.promptId)
+        position = at >= 0 ? at + 1 : null
+      }
+    }
+  } catch {
+    // A slow queue probe only costs the position hint, not the run itself.
+  }
+  return jsonReply({ active: { ...activeRun, running, position, elapsedMs: Date.now() - activeRun.startedAt } })
 }
 
 /**
@@ -652,12 +725,70 @@ async function waitForImages(config, promptId) {
  * @param request - the POST carrying the record's prompt and frame.
  * @returns the image list, or a readable failure.
  */
+/** Resolve a board record id to the local image that can serve as a reference. */
+async function referencePathFor(config, id) {
+  if (typeof id !== 'string' || id === '') return null
+  if (id.startsWith('raw:')) {
+    const rest = id.slice('raw:'.length)
+    const separator = rest.indexOf(':')
+    if (separator <= 0) return null
+    const rawId = rest.slice(0, separator)
+    const relative = rest.slice(separator + 1)
+    const raw = (Array.isArray(config.rawDirs) ? config.rawDirs : []).find(item => item.id === rawId)
+    if (raw === undefined) return null
+    const base = resolve(raw.path)
+    const target = resolve(base, relative)
+    if (target !== base && !target.startsWith(`${base}\\`) && !target.startsWith(`${base}/`)) return null
+    return target
+  }
+  try {
+    const raw = await readFile(DATA_FILE, 'utf8')
+    const parsed = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw)
+    const record = Array.isArray(parsed) ? parsed.find(item => item !== null && item.id === id) : undefined
+    return record !== undefined && typeof record.source === 'string' && record.source !== '' ? record.source : null
+  } catch {
+    return null
+  }
+}
+
+/** Upload one local image into ComfyUI's input directory. */
+async function uploadReferenceImage(config, filePath) {
+  const bytes = await readFile(filePath)
+  const type = CONTENT_TYPES.get(extname(filePath).toLowerCase()) ?? 'application/octet-stream'
+  const name = `ref-${String(Date.now())}-${basename(filePath).replace(/[^\w.-]+/gu, '_')}`
+  const form = new FormData()
+  form.append('image', new Blob([bytes], { type }), name)
+  form.append('overwrite', 'true')
+  const response = await fetch(`${config.comfyUrl}/upload/image`, { method: 'POST', body: form })
+  if (!response.ok) throw new Error(`upload failed: ${String(response.status)}`)
+  const payload = await response.json()
+  return typeof payload?.name === 'string' && payload.name !== '' ? payload.name : name
+}
+
 async function runGeneration(input) {
   const config = await readConfig()
   if (input === null || typeof input !== 'object' || typeof input.prompt !== 'string' || input.prompt === '') {
     return { status: 400, body: { error: 'missing prompt' } }
   }
-  const { seed, graph } = buildWorkflow(config, input)
+  let reference = null
+  if (input.reference === true) {
+    const target = await referencePathFor(config, input.id)
+    if (target === null) {
+      return { status: 400, body: { error: '没有找到可用于参考的图片' } }
+    }
+    try {
+      reference = {
+        name: await uploadReferenceImage(config, target),
+        weight: Number.isFinite(input.referenceWeight) ? input.referenceWeight : config.referenceWeight,
+      }
+    } catch (error) {
+      return {
+        status: 502,
+        body: { error: `参考图上传失败: ${error instanceof Error ? error.message : String(error)}` },
+      }
+    }
+  }
+  const { seed, graph } = buildWorkflow(config, input, reference)
   const startedAt = Date.now()
   const history = await ensureStore()
   let historyId = null
@@ -710,6 +841,13 @@ async function runGeneration(input) {
     if (history !== null && historyId !== null) history.fail(historyId, 'no prompt_id', Date.now() - startedAt)
     return { status: 502, body: { error: 'ComfyUI 没有返回 prompt_id' } }
   }
+  activeRun = {
+    promptId,
+    generationId: historyId,
+    recordKey: typeof input.id === 'string' ? input.id : null,
+    count,
+    startedAt,
+  }
   try {
     const images = await waitForImages(config, promptId)
     if (history !== null && historyId !== null) {
@@ -745,6 +883,8 @@ async function runGeneration(input) {
   } catch (error) {
     if (history !== null && historyId !== null) history.fail(historyId, error, Date.now() - startedAt)
     return { status: 504, body: { error: error instanceof Error ? error.message : String(error) } }
+  } finally {
+    activeRun = null
   }
 }
 
@@ -1903,6 +2043,7 @@ async function respond(request, origin) {
   if (path === `${ROUTE}/raw-image`) return respondRawImage(request)
   if (path === `${ROUTE}/image`) return respondImage(request, origin)
   if (path === `${ROUTE}/status`) return respondStatus()
+  if (path === `${ROUTE}/active`) return respondActive()
   if (path === `${ROUTE}/outputs`) return respondOutputs()
   if (path === `${ROUTE}/output-meta`) return respondOutputMeta(request)
   if (path === `${ROUTE}/history`) return respondHistory(request)

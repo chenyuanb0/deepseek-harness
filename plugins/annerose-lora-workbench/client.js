@@ -323,6 +323,8 @@ window.__ModuleLoader__.load({
 .aw-compareFoot{flex:none;display:flex;align-items:center;gap:12px;color:rgba(255,255,255,.75);font-size:12px}
 .aw-check{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
 .aw-check input{accent-color:#4d6bfe}
+.aw-more{display:block;margin:12px auto;padding:8px 16px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}
+.aw-more:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .aw-countInput{flex:none;width:62px;height:26px;text-align:center}
 .aw-zhText{font-family:inherit;font-size:12.5px;line-height:1.85;max-height:150px}
 .aw-storySide{width:320px;overflow:auto}
@@ -353,6 +355,8 @@ window.__ModuleLoader__.load({
 .aw-imgBroken{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:6px;color:var(--dsw-alias-label-secondary);font-size:11px;text-align:center;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
 .aw-resizer{flex:none;width:5px;cursor:col-resize;background:transparent;transition:background .15s ease}
 .aw-resizer:hover{background:var(--dsw-alias-border-l2)}
+.aw-check{display:inline-flex;align-items:center;gap:6px;margin-top:8px;color:var(--dsw-alias-label-secondary);font-size:12px;cursor:pointer}
+.aw-check input{accent-color:#4d6bfe}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -589,6 +593,10 @@ window.__ModuleLoader__.load({
       nextResult: 'Next generation',
       customKeyword: 'Custom keyword',
       addKeyword: 'Add',
+      referenceLabel: 'Reference image (IP-Adapter)',
+      referenceWeight: 'Reference strength',
+      queuePosition: 'queued #{position}',
+      loadMore: 'Show {count} more',
       randomize: 'Random',
       presets: 'Presets',
       savePreset: 'Save preset',
@@ -743,6 +751,10 @@ window.__ModuleLoader__.load({
       nextResult: '下一张生成',
       customKeyword: '自定义关键词',
       addKeyword: '添加',
+      referenceLabel: '参考图（IP-Adapter）',
+      referenceWeight: '参考强度',
+      queuePosition: '排队第 {position} 位',
+      loadMore: '再显示 {count} 项',
       randomize: '随机搭配',
       presets: '预设',
       savePreset: '存为预设',
@@ -778,6 +790,8 @@ window.__ModuleLoader__.load({
       count: 1,
       seedLock: false,
       seed: '',
+      reference: false,
+      referenceWeight: 0.6,
       outputFavorites: [],
       detailWidth: 352,
     }
@@ -813,6 +827,10 @@ window.__ModuleLoader__.load({
         count: [1, 2, 3, 4].includes(value.count) ? value.count : 1,
         seedLock: value.seedLock === true,
         seed: typeof value.seed === 'string' ? value.seed : (Number.isFinite(value.seed) ? String(value.seed) : ''),
+        reference: value.reference === true,
+        referenceWeight: Number.isFinite(value.referenceWeight)
+          ? Math.min(1.2, Math.max(0.1, value.referenceWeight))
+          : 0.6,
         outputFavorites: Array.isArray(value.outputFavorites)
           ? value.outputFavorites.filter(key => typeof key === 'string')
           : [],
@@ -1213,8 +1231,9 @@ window.__ModuleLoader__.load({
 
     /** The right-hand prompt panel for the selected record. */
     function PromptPanel({
-      item, favorite, copied, run, comfy, lora, strength, trigger, draft,
+      item, favorite, copied, run, active, comfy, lora, strength, trigger, draft,
       count, seed, seedLock, onCount, onSeed, onSeedLock,
+      reference, referenceWeight, onReference, onReferenceWeight,
       results, activeFile, onPickFile, onDeleteResult,
       onCopy, onToggleFavorite, onSearchTag, onGenerate, onLora, onStrength, onTrigger,
       onEditPrompt, onEditNegative, onResetEdit, t,
@@ -1344,6 +1363,24 @@ window.__ModuleLoader__.load({
               'aria-label': t('strengthLabel'),
               onChange: (event) => { onStrength(Number(event.target.value)) },
             }))),
+          h('label', { className: 'aw-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: reference === true,
+              onChange: (event) => { onReference(event.target.checked) },
+            }),
+            h('span', null, t('referenceLabel'))),
+          reference === true ? h('div', { className: 'aw-range' },
+            h('span', { className: 'aw-label' }, t('referenceWeight')),
+            h('input', {
+              type: 'range',
+              min: 0.1,
+              max: 1.2,
+              step: 0.05,
+              value: referenceWeight,
+              'aria-label': t('referenceWeight'),
+              onChange: (event) => { onReferenceWeight(Number(event.target.value)) },
+            })) : null,
         h('div', { className: 'aw-field' },
           h('div', { className: 'aw-fieldHead' },
             h('span', { className: 'aw-label' }, t('countLabel')),
@@ -1416,13 +1453,19 @@ window.__ModuleLoader__.load({
             'data-off': comfy.reachable ? 'false' : 'true',
           }),
           h('span', null,
-            run.status === 'error'
-              ? run.error
-              : comfy.status !== 'ready'
-                ? t('loading')
-                : comfy.reachable
-                  ? t('comfyReady', { lora: currentLora })
-                  : t('comfyOffline', { url: comfy.comfyUrl === '' ? '127.0.0.1:8188' : comfy.comfyUrl }))),
+            run.status === 'running'
+              ? `${t('generating')}${active !== null
+                ? ` · ${String(Math.max(1, Math.round(active.elapsedMs / 1000)))}s`
+                : ''}${active !== null && active.position !== null
+                ? ` · ${t('queuePosition', { position: active.position })}`
+                : ''}`
+              : run.status === 'error'
+                ? run.error
+                : comfy.status !== 'ready'
+                  ? t('loading')
+                  : comfy.reachable
+                    ? t('comfyReady', { lora: currentLora })
+                    : t('comfyOffline', { url: comfy.comfyUrl === '' ? '127.0.0.1:8188' : comfy.comfyUrl }))),
           h('button', {
             type: 'button',
             className: 'aw-button',
@@ -1473,7 +1516,31 @@ window.__ModuleLoader__.load({
       const activeTrigger = preferences.trigger !== null && preferences.trigger !== ''
         ? preferences.trigger
         : triggerForLora(activeLora, comfy.lora, comfy.trigger)
+
       const [run, setRun] = useState({ status: 'idle', error: '', images: [], at: 0, forId: '' })
+      const [active, setActive] = useState(null)
+
+      useEffect(() => {
+        if (run.status !== 'running') {
+          setActive(null)
+          return undefined
+        }
+        let cancelled = false
+        const tick = () => {
+          fetch(`${ROUTE}/active`, { cache: 'no-store' })
+            .then(response => response.json())
+            .then((payload) => {
+              if (!cancelled) setActive(payload?.active ?? null)
+            })
+            .catch(() => {})
+        }
+        tick()
+        const timer = window.setInterval(tick, 1500)
+        return () => {
+          cancelled = true
+          window.clearInterval(timer)
+        }
+      }, [run.status])
       const [sessionItems, setSessionItems] = useState([])
       const [viewingFile, setViewingFile] = useState('')
       const [viewerIndex, setViewerIndex] = useState(null)
@@ -1830,6 +1897,10 @@ window.__ModuleLoader__.load({
         () => (tab === 'favorites' ? visible.filter(item => favorites.has(item.id)) : visible),
         [visible, favorites, tab],
       )
+      const [listLimit, setListLimit] = useState(150)
+      useEffect(() => { setListLimit(150) }, [records.items])
+      const shownPage = shown.slice(0, listLimit)
+      const moreCount = shown.length - shownPage.length
 
       const selected = useMemo(() => {
         if (shown.length === 0) return null
@@ -1925,6 +1996,8 @@ window.__ModuleLoader__.load({
           lora: preferences.lora,
           strength: preferences.strength,
           trigger: activeTrigger,
+          reference: preferences.reference,
+          referenceWeight: preferences.referenceWeight,
           count: preferences.count,
         }
         const lockedSeed = Number(preferences.seed)
@@ -2487,14 +2560,20 @@ window.__ModuleLoader__.load({
 
       const list = notice !== null
         ? h('div', { className: 'aw-listScroll' }, notice)
-        : h('div', { className: 'aw-rows', role: 'list' }, shown.map(item => h(RecordRow, {
-          key: item.id,
-          item,
-          selected: selected !== null && item.id === selected.id,
-          favorite: favorites.has(item.id),
-          onOpen: openRecord,
-          t,
-        })))
+        : h('div', { className: 'aw-listScroll' },
+          h('div', { className: 'aw-rows', role: 'list' }, shownPage.map(item => h(RecordRow, {
+            key: item.id,
+            item,
+            selected: selected !== null && item.id === selected.id,
+            favorite: favorites.has(item.id),
+            onOpen: openRecord,
+            t,
+          }))),
+          moreCount > 0 ? h('button', {
+            type: 'button',
+            className: 'aw-more',
+            onClick: () => { setListLimit(value => value + 200) },
+          }, t('loadMore', { count: moreCount })) : null)
 
       const side = h('div', { className: 'aw-side' },
         h('div', { className: 'aw-sideHead' },
@@ -2693,6 +2772,7 @@ window.__ModuleLoader__.load({
           favorite: favorites.has(selected.id),
           copied,
           run,
+          active,
           comfy,
           lora: preferences.lora,
           strength: preferences.strength,
@@ -2700,6 +2780,10 @@ window.__ModuleLoader__.load({
           count: preferences.count,
           seed: preferences.seed,
           seedLock: preferences.seedLock,
+          reference: preferences.reference,
+          referenceWeight: preferences.referenceWeight,
+          onReference: (value) => { setPreferences(previous => ({ ...previous, reference: value })) },
+          onReferenceWeight: (value) => { setPreferences(previous => ({ ...previous, referenceWeight: value })) },
           onCount: (value) => { setPreferences(previous => ({ ...previous, count: value })) },
           onSeed: (value) => { setPreferences(previous => ({ ...previous, seed: value })) },
           onSeedLock: (value) => { setPreferences(previous => ({ ...previous, seedLock: value })) },
@@ -2757,15 +2841,21 @@ window.__ModuleLoader__.load({
       const grid = h('div', { className: 'aw-gridWrap' },
         notice !== null
           ? notice
-          : h('div', { className: 'aw-grid' }, shown.map(item => h(Tile, {
-            key: item.id,
-            item,
-            selected: selected !== null && item.id === selected.id,
-            favorite: favorites.has(item.id),
-            onOpen: openRecord,
-            onToggleFavorite: toggleFavorite,
-            t,
-          }))))
+          : h(React.Fragment, null,
+            h('div', { className: 'aw-grid' }, shownPage.map(item => h(Tile, {
+              key: item.id,
+              item,
+              selected: selected !== null && item.id === selected.id,
+              favorite: favorites.has(item.id),
+              onOpen: openRecord,
+              onToggleFavorite: toggleFavorite,
+              t,
+            }))),
+            moreCount > 0 ? h('button', {
+              type: 'button',
+              className: 'aw-more',
+              onClick: () => { setListLimit(value => value + 200) },
+            }, t('loadMore', { count: moreCount })) : null))
 
       const ideas = h('div', { className: 'aw-ideas' },
         h('h2', null, t('ideasTitle')),
