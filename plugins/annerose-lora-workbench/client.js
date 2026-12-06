@@ -513,6 +513,8 @@ window.__ModuleLoader__.load({
       openRecord: 'Open record {id}',
       openImage: 'Enlarge image',
       closeImage: 'Close image',
+      fullscreen: 'Fullscreen',
+      exitFullscreen: 'Exit fullscreen',
       searchTag: 'Search tag {tag}',
       prev: 'Previous record',
       next: 'Next record',
@@ -671,6 +673,8 @@ window.__ModuleLoader__.load({
       openRecord: '打开记录 {id}',
       openImage: '放大图片',
       closeImage: '关闭图片',
+      fullscreen: '全屏',
+      exitFullscreen: '退出全屏',
       searchTag: '搜索标签 {tag}',
       prev: '上一条',
       next: '下一条',
@@ -982,6 +986,19 @@ window.__ModuleLoader__.load({
       const scale = Math.sqrt(1048576 / (w * h))
       const snap = value => Math.max(512, Math.min(1536, Math.round(value / 64) * 64))
       return { width: snap(w * scale), height: snap(h * scale) }
+    }
+
+    /** Enter or leave real browser fullscreen for one element. */
+    function toggleFullscreen(element) {
+      if (typeof document === 'undefined') return
+      if (document.fullscreenElement !== null) {
+        document.exitFullscreen?.()
+        return
+      }
+      const request = element?.requestFullscreen
+      if (typeof request === 'function') {
+        Promise.resolve(request.call(element)).catch(() => {})
+      }
     }
 
     /**
@@ -1545,6 +1562,25 @@ window.__ModuleLoader__.load({
       const [sessionItems, setSessionItems] = useState([])
       const [viewingFile, setViewingFile] = useState('')
       const [viewerIndex, setViewerIndex] = useState(null)
+      const viewerRef = useRef(null)
+      const [fullscreen, setFullscreen] = useState(false)
+
+      useEffect(() => {
+        const onChange = () => { setFullscreen(document.fullscreenElement !== null) }
+        document.addEventListener('fullscreenchange', onChange)
+        return () => { document.removeEventListener('fullscreenchange', onChange) }
+      }, [])
+
+      useEffect(() => {
+        const onDoubleClick = (event) => {
+          const target = event.target
+          if (!(target instanceof HTMLImageElement)) return
+          event.preventDefault()
+          toggleFullscreen(target.closest('.aw-lightbox') ?? target)
+        }
+        document.addEventListener('dblclick', onDoubleClick)
+        return () => { document.removeEventListener('dblclick', onDoubleClick) }
+      }, [])
       const [history, setHistory] = useState({ recordKey: '', status: 'idle', items: [] })
       const [historyTick, setHistoryTick] = useState(0)
       const [showResult, setShowResult] = useState(true)
@@ -2702,6 +2738,9 @@ window.__ModuleLoader__.load({
           } else if (event.key === 'ArrowRight') {
             event.preventDefault()
             moveViewer(1)
+          } else if (event.key === 'f' || event.key === 'F') {
+            event.preventDefault()
+            toggleFullscreen(viewerRef.current)
           }
         }
         window.addEventListener('keydown', onKeyDown, true)
@@ -3824,6 +3863,7 @@ window.__ModuleLoader__.load({
         : null
 
       const viewerOverlay = viewerUrl === null ? null : h('div', {
+        ref: viewerRef,
         className: 'aw-lightbox',
         role: 'dialog',
         'aria-modal': 'true',
@@ -3853,6 +3893,11 @@ window.__ModuleLoader__.load({
       h('div', { className: 'aw-viewerFoot' },
         h('span', null, `${String(viewerIndex + 1)} / ${String(panelResults.length)}`),
         h('span', { className: 'aw-spacer' }),
+        h('button', {
+          type: 'button',
+          className: 'aw-chip',
+          onClick: (event) => { event.stopPropagation(); toggleFullscreen(viewerRef.current) },
+        }, fullscreen ? t('exitFullscreen') : t('fullscreen')),
         h('span', null, viewerResult.seed === null ? viewerResult.filename : `seed ${String(viewerResult.seed)}`)),
       h('button', {
         type: 'button',
