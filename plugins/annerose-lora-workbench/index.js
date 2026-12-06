@@ -1266,6 +1266,87 @@ async function respondScripts() {
   return jsonReply({ scripts })
 }
 
+/** Answer the favorites library. */
+async function respondFavorites() {
+  const history = await ensureStore()
+  if (history === null) return jsonReply({ favorites: [] })
+  return jsonReply({ favorites: history.listFavorites(500) })
+}
+
+/**
+ * Raw handler for `POST /favorite-add`: copy an image and its facts into the
+ * favorites library.
+ */
+async function handleFavoriteAdd(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const filename = typeof body?.filename === 'string' ? body.filename : ''
+  if (filename === '') {
+    writeJson(res, 400, { error: 'missing filename' })
+    return
+  }
+  const history = await ensureStore()
+  if (history === null) {
+    writeJson(res, 503, { error: 'history unavailable' })
+    return
+  }
+  const id = history.addFavorite({
+    dir: typeof body.dir === 'string' ? body.dir : '',
+    subfolder: typeof body.subfolder === 'string' ? body.subfolder : '',
+    filename,
+    prompt: typeof body.prompt === 'string' ? body.prompt : '',
+    negative: typeof body.negative === 'string' ? body.negative : '',
+    lora: typeof body.lora === 'string' ? body.lora : '',
+    strength: Number.isFinite(body.strength) ? body.strength : null,
+    seed: Number.isFinite(body.seed) ? body.seed : null,
+    recordKey: typeof body.recordKey === 'string' ? body.recordKey : null,
+    source: typeof body.source === 'string' ? body.source : null,
+  })
+  writeJson(res, 200, { ok: true, id })
+}
+
+/** Raw handler for `POST /favorite-remove`. */
+async function handleFavoriteRemove(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const history = await ensureStore()
+  if (history === null) {
+    writeJson(res, 503, { error: 'history unavailable' })
+    return
+  }
+  const removed = history.removeFavorite(
+    Number.isFinite(body?.id) ? Number(body.id) : Number.NaN,
+    body !== null && typeof body === 'object'
+      ? { dir: body.dir ?? '', subfolder: body.subfolder ?? '', filename: body.filename ?? '' }
+      : null,
+  )
+  writeJson(res, 200, { ok: true, removed })
+}
+
 /**
  * Raw handler for `POST /annerose-gallery/script-save`: upsert one storyboard.
  * @param req - the POST carrying `{ script }`.
@@ -1461,6 +1542,7 @@ async function respond(request, origin) {
   if (path === `${ROUTE}/items`) return respondItems(request, origin)
   if (path === `${ROUTE}/sources`) return respondSources(origin)
   if (path === `${ROUTE}/scripts`) return respondScripts()
+  if (path === `${ROUTE}/favorites`) return respondFavorites()
   if (path === `${ROUTE}/image`) return respondImage(request, origin)
   if (path === `${ROUTE}/status`) return respondStatus()
   if (path === `${ROUTE}/outputs`) return respondOutputs()
@@ -1535,6 +1617,22 @@ export function apply(ctx) {
       handler: handleScriptSave,
     }),
     'annerose-gallery: script save handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/favorite-add`,
+      handler: handleFavoriteAdd,
+    }),
+    'annerose-gallery: favorite add handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/favorite-remove`,
+      handler: handleFavoriteRemove,
+    }),
+    'annerose-gallery: favorite remove handler',
   )
   ctx.effect(
     () => ctx.webServer.register({ kind: 'prefix', path: ROUTE, resource }),

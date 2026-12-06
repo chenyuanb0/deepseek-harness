@@ -517,6 +517,8 @@ window.__ModuleLoader__.load({
       storyLibrary: 'Script library',
       storyNewOption: 'New script…',
       storyNewScript: 'New',
+      favEmpty: 'No favorites yet — star an image to copy it here.',
+      favPick: 'Pick a favorite to see its prompt and settings.',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -650,6 +652,8 @@ window.__ModuleLoader__.load({
       storyLibrary: '剧本库',
       storyNewOption: '新建剧本…',
       storyNewScript: '新建',
+      favEmpty: '还没有收藏——给图片点星就会复制到这里。',
+      favPick: '选一张收藏的图，查看提示词和参数。',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -1340,6 +1344,8 @@ window.__ModuleLoader__.load({
       const [storyError, setStoryError] = useState('')
       const [library, setLibrary] = useState([])
       const [storyFavOnly, setStoryFavOnly] = useState(false)
+      const [favoriteImages, setFavoriteImages] = useState([])
+      const [pickedFavorite, setPickedFavorite] = useState(null)
       const request = useRef(null)
       const copyTimer = useRef(null)
       const [sources, setSources] = useState([])
@@ -1450,6 +1456,34 @@ window.__ModuleLoader__.load({
           })
           .catch(() => {})
       }, [])
+
+      const loadFavorites = useCallback(() => {
+        fetch(`${ROUTE}/favorites`, { cache: 'no-store', headers: { accept: 'application/json' } })
+          .then(response => response.json())
+          .then((payload) => {
+            if (Array.isArray(payload?.favorites)) setFavoriteImages(payload.favorites)
+          })
+          .catch(() => {})
+      }, [])
+
+      useEffect(() => { loadFavorites() }, [loadFavorites])
+
+      /** Add or remove one image in the favorites library. */
+      const toggleFavoriteEntry = useCallback(async (entry) => {
+        if (typeof entry.filename !== 'string' || entry.filename === '') return
+        const key = `${entry.dir ?? ''}/${entry.subfolder ?? ''}/${entry.filename}`
+        const existing = favoriteImages.find(item => `${item.dir}/${item.subfolder}/${item.filename}` === key)
+        try {
+          await fetch(existing === undefined ? `${ROUTE}/favorite-add` : `${ROUTE}/favorite-remove`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(existing === undefined ? entry : { id: existing.id }),
+          })
+          loadFavorites()
+        } catch {
+          // The star simply stays as it was when the host is unreachable.
+        }
+      }, [favoriteImages, loadFavorites])
 
       useEffect(() => { loadLibrary() }, [loadLibrary])
 
@@ -2397,7 +2431,10 @@ window.__ModuleLoader__.load({
         at: item.mtime,
       })
       const outputKeyOf = item => `${item.dir}/${item.subfolder}/${item.filename}`
-      const outputFavorites = useMemo(() => new Set(preferences.outputFavorites), [preferences.outputFavorites])
+      const outputFavorites = useMemo(
+        () => new Set(favoriteImages.map(item => `${item.dir}/${item.subfolder}/${item.filename}`)),
+        [favoriteImages],
+      )
       const outputLoras = useMemo(() => [...new Set(outputs.items
         .map(item => item.lora)
         .filter(value => typeof value === 'string' && value !== ''))].sort(), [outputs.items])
@@ -2421,17 +2458,20 @@ window.__ModuleLoader__.load({
         outputFavorites, outputTerms, outputSort,
       ])
 
-      const toggleOutputFavorite = useCallback((key) => {
-        setPreferences((previous) => {
-          const has = previous.outputFavorites.includes(key)
-          return {
-            ...previous,
-            outputFavorites: has
-              ? previous.outputFavorites.filter(entry => entry !== key)
-              : [...previous.outputFavorites, key],
-          }
+      const toggleOutputFavorite = useCallback((item) => {
+        void toggleFavoriteEntry({
+          dir: item.dir,
+          subfolder: item.subfolder,
+          filename: item.filename,
+          prompt: typeof item.prompt === 'string' ? item.prompt : '',
+          negative: '',
+          lora: typeof item.lora === 'string' ? item.lora : '',
+          strength: typeof item.strength === 'number' ? item.strength : null,
+          seed: typeof item.seed === 'number' ? item.seed : null,
+          recordKey: typeof item.recordId === 'string' ? item.recordId : null,
+          source: 'outputs',
         })
-      }, [])
+      }, [toggleFavoriteEntry])
 
       const deleteOutput = useCallback((item) => {
         if (item.generationId === undefined) return
@@ -2504,7 +2544,7 @@ window.__ModuleLoader__.load({
                   'aria-pressed': outputFavorites.has(key) ? 'true' : 'false',
                   'aria-label': outputFavorites.has(key) ? t('favoriteRemove') : t('favoriteAdd'),
                   title: outputFavorites.has(key) ? t('favoriteRemove') : t('favoriteAdd'),
-                  onClick: (event) => { event.stopPropagation(); toggleOutputFavorite(key) },
+                  onClick: (event) => { event.stopPropagation(); toggleOutputFavorite(item) },
                 }, h(StarGlyph, { size: 14, filled: outputFavorites.has(key) })),
                 item.generationId !== undefined && h('button', {
                   type: 'button',
@@ -2776,18 +2816,35 @@ window.__ModuleLoader__.load({
         h('div', { className: 'aw-gridWrap' }, datasetGrid),
         datasetPanel)
 
+      const favoriteImageKeys = new Set(favoriteImages.map(item => `${item.dir}/${item.subfolder}/${item.filename}`))
+      const isSceneFavorite = scene => scene.filename !== ''
+        && favoriteImageKeys.has(`${scene.dir ?? ''}/${scene.subfolder ?? ''}/${scene.filename}`)
+
       const sceneCard = (scene, index) => h('div', { key: index, className: 'aw-scene' },
         h('div', { className: 'aw-sceneHead' },
           h('span', { className: 'aw-sceneNo' }, `#${String(index + 1)}`),
           h('button', {
             type: 'button',
             className: 'aw-sceneStar',
-            'data-on': scene.favorite === true ? 'true' : 'false',
-            'aria-pressed': scene.favorite === true ? 'true' : 'false',
-            'aria-label': scene.favorite === true ? t('favoriteRemove') : t('favoriteAdd'),
-            title: scene.favorite === true ? t('favoriteRemove') : t('favoriteAdd'),
-            onClick: () => { toggleSceneFavorite(index) },
-          }, h(StarGlyph, { size: 13, filled: scene.favorite === true })),
+            'data-on': isSceneFavorite(scene) ? 'true' : 'false',
+            'aria-pressed': isSceneFavorite(scene) ? 'true' : 'false',
+            'aria-label': isSceneFavorite(scene) ? t('favoriteRemove') : t('favoriteAdd'),
+            title: isSceneFavorite(scene) ? t('favoriteRemove') : t('favoriteAdd'),
+            onClick: () => {
+              void toggleFavoriteEntry({
+                dir: scene.dir ?? '',
+                subfolder: scene.subfolder ?? '',
+                filename: scene.filename,
+                prompt: scene.prompt ?? '',
+                negative: '',
+                lora: currentStoryLora,
+                strength: storyStrength,
+                seed: typeof scene.seed === 'number' ? scene.seed : null,
+                recordKey: story.id === '' ? null : `script:${story.id}:${String(index)}`,
+                source: 'storyboard',
+              })
+            },
+          }, h(StarGlyph, { size: 13, filled: isSceneFavorite(scene) })),
           h('span', { className: 'aw-spacer' }),
           h('span', { className: 'aw-count' }, scene.status === 'done'
             ? (scene.seed === null ? t('generatedImage') : `seed ${String(scene.seed)}`)
@@ -2973,7 +3030,7 @@ window.__ModuleLoader__.load({
             })),
           storyError === '' ? null : h('p', { className: 'aw-noticeError' }, storyError)))
 
-      const storyFavorites = story.scenes.filter(scene => scene.favorite === true)
+      const storyFavorites = story.scenes.filter(isSceneFavorite)
       const visibleScenes = story.scenes
         .map((scene, index) => ({ scene, index }))
         .filter(entry => !storyFavOnly || entry.scene.favorite === true)
@@ -2996,6 +3053,80 @@ window.__ModuleLoader__.load({
           : h('div', { className: 'aw-storyGrid' }, visibleScenes.map(entry => sceneCard(entry.scene, entry.index))))
 
       const storyView = h('div', { className: 'aw-main' }, storySide, storyGrid)
+
+      const favoriteUrl = item => `${ROUTE}/output-image?dir=${encodeURIComponent(item.dir ?? '')}`
+        + `&subfolder=${encodeURIComponent(item.subfolder ?? '')}`
+        + `&filename=${encodeURIComponent(item.filename)}&v=${encodeURIComponent(item.createdAt ?? '')}`
+
+      const favoritesView = h('div', { className: 'aw-main' },
+        h('div', { className: 'aw-gridWrap' },
+          h('div', { className: 'aw-sideHead' },
+            h('h2', { className: 'aw-sideTitle' }, t('tabFavorites')),
+            h('span', { className: 'aw-badge' }, String(favoriteImages.length)),
+            h('span', { className: 'aw-spacer' })),
+          favoriteImages.length === 0
+            ? h('div', { className: 'aw-empty' }, t('favEmpty'))
+            : h('div', { className: 'aw-grid' }, favoriteImages.map(item => h('div', {
+              key: item.id,
+              className: 'aw-tile',
+            },
+            h('button', {
+              type: 'button',
+              className: 'aw-thumb',
+              title: item.filename,
+              'aria-current': pickedFavorite !== null && pickedFavorite.id === item.id ? 'true' : 'false',
+              onClick: () => { setPickedFavorite(item) },
+            }, h('img', { src: favoriteUrl(item), alt: item.filename, loading: 'lazy', decoding: 'async' })),
+            h('div', { className: 'aw-tileId' },
+              h('span', null, typeof item.prompt === 'string' && item.prompt !== '' ? item.prompt.slice(0, 24) : item.filename)))))),
+        h('aside', { className: 'aw-panel', 'aria-label': t('tabFavorites') },
+          h('div', { className: 'aw-panelHead' },
+            h('h2', { className: 'aw-panelTitle' }, t('tabFavorites')),
+            h('span', { className: 'aw-spacer' }),
+            h('span', { className: 'aw-panelKicker' }, pickedFavorite === null ? '' : pickedFavorite.filename)),
+          pickedFavorite === null
+            ? h('div', { className: 'aw-hint' }, h('span', null, t('favPick')))
+            : h(React.Fragment, null,
+              h('img', { className: 'aw-datasetImage', src: favoriteUrl(pickedFavorite), alt: pickedFavorite.filename }),
+              h('div', { className: 'aw-meta' },
+                pickedFavorite.lora !== '' ? h('span', null, `${t('loraLabel')}: ${pickedFavorite.lora}`) : null,
+                typeof pickedFavorite.strength === 'number' ? h('span', null, `${t('strengthLabel')}: ${pickedFavorite.strength}`) : null,
+                typeof pickedFavorite.seed === 'number' ? h('span', null, `${t('seedLabel')}: ${String(pickedFavorite.seed)}`) : null),
+              h('div', { className: 'aw-field' },
+                h('div', { className: 'aw-fieldHead' },
+                  h('span', { className: 'aw-label' }, t('prompt')),
+                  h('span', { className: 'aw-spacer' }),
+                  h('button', {
+                    type: 'button',
+                    className: 'aw-button',
+                    disabled: pickedFavorite.prompt === '',
+                    onClick: () => { handleCopy('favorite', pickedFavorite.prompt) },
+                  }, copied === 'favorite' ? t('copied') : t('copyPrompt'))),
+                h('textarea', {
+                  className: 'aw-text',
+                  readOnly: true,
+                  spellCheck: false,
+                  value: pickedFavorite.prompt,
+                  'aria-label': t('prompt'),
+                })),
+              pickedFavorite.negative === '' ? null : h('div', { className: 'aw-field' },
+                h('div', { className: 'aw-fieldHead' }, h('span', { className: 'aw-label' }, t('negative'))),
+                h('textarea', {
+                  className: 'aw-text aw-textShort',
+                  readOnly: true,
+                  spellCheck: false,
+                  value: pickedFavorite.negative,
+                  'aria-label': t('negative'),
+                })),
+              h('div', { className: 'aw-panelActions' },
+                h('button', {
+                  type: 'button',
+                  className: 'aw-button',
+                  onClick: () => {
+                    void toggleFavoriteEntry(pickedFavorite)
+                    setPickedFavorite(null)
+                  },
+                }, t('favoriteRemove'))))))
       const body = tab === 'board'
         ? h('div', { className: 'aw-main' }, side, canvas, panel)
         : tab === 'outputs'
@@ -3006,7 +3137,9 @@ window.__ModuleLoader__.load({
               ? storyView
               : tab === 'ideas'
                 ? ideas
-                : grid
+                : tab === 'favorites'
+                  ? favoritesView
+                  : grid
 
       const activeSource = sources.find(source => source.id === preferences.source) ?? null
       const recordsLoading = records.status === 'loading'

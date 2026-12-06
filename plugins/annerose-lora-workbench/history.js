@@ -51,6 +51,21 @@ CREATE TABLE IF NOT EXISTS image (
 CREATE INDEX IF NOT EXISTS image_generation ON image(generation_id);
 CREATE INDEX IF NOT EXISTS generation_record ON generation(record_key, created_at DESC);
 CREATE INDEX IF NOT EXISTS generation_created ON generation(created_at DESC);
+CREATE TABLE IF NOT EXISTS favorite (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  image_dir TEXT NOT NULL DEFAULT '',
+  subfolder TEXT NOT NULL DEFAULT '',
+  filename TEXT NOT NULL,
+  prompt TEXT NOT NULL DEFAULT '',
+  negative TEXT NOT NULL DEFAULT '',
+  lora TEXT NOT NULL DEFAULT '',
+  strength REAL,
+  seed INTEGER,
+  record_key TEXT,
+  source TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (image_dir, subfolder, filename)
+);
 `
 
 /**
@@ -94,6 +109,14 @@ export function openHistory(file) {
   const listImages = db.prepare('SELECT * FROM image WHERE generation_id = ? ORDER BY id')
   const countGenerations = db.prepare('SELECT COUNT(*) AS n FROM generation')
   const deleteGeneration = db.prepare('DELETE FROM generation WHERE id = ?')
+  const insertFavorite = db.prepare(`
+    INSERT OR IGNORE INTO favorite (
+      image_dir, subfolder, filename, prompt, negative, lora, strength, seed, record_key, source, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const deleteFavoriteById = db.prepare('DELETE FROM favorite WHERE id = ?')
+  const deleteFavoriteByKey = db.prepare('DELETE FROM favorite WHERE image_dir = ? AND subfolder = ? AND filename = ?')
+  const listFavoriteRows = db.prepare('SELECT * FROM favorite ORDER BY created_at DESC, id DESC LIMIT ?')
 
   const toGeneration = (row) => row === undefined ? undefined : {
     id: row.id,
@@ -257,6 +280,52 @@ export function openHistory(file) {
     /** Total recorded runs. */
     count() {
       return countGenerations.get().n
+    },
+    /**
+     * Copy one image and its sampling facts into the favorites library.
+     * @param entry - where the image lives and what produced it.
+     * @returns the favorite id.
+     */
+    addFavorite(entry) {
+      const result = insertFavorite.run(
+        entry.dir ?? '',
+        entry.subfolder ?? '',
+        entry.filename,
+        entry.prompt ?? '',
+        entry.negative ?? '',
+        entry.lora ?? '',
+        Number.isFinite(entry.strength) ? entry.strength : null,
+        Number.isFinite(entry.seed) ? entry.seed : null,
+        entry.recordKey ?? null,
+        entry.source ?? null,
+        new Date().toISOString(),
+      )
+      return Number(result.lastInsertRowid)
+    },
+    /** Remove one favorite by id, or by its image key when no id is known. */
+    removeFavorite(id, key) {
+      if (Number.isFinite(id) && id > 0) return Number(deleteFavoriteById.run(Math.trunc(id)).changes)
+      if (key !== null && typeof key === 'object') {
+        return Number(deleteFavoriteByKey.run(key.dir ?? '', key.subfolder ?? '', key.filename).changes)
+      }
+      return 0
+    },
+    /** List the favorites library, newest first. */
+    listFavorites(limit) {
+      return listFavoriteRows.all(limit).map(row => ({
+        id: row.id,
+        dir: row.image_dir,
+        subfolder: row.subfolder,
+        filename: row.filename,
+        prompt: row.prompt,
+        negative: row.negative,
+        lora: row.lora,
+        strength: row.strength,
+        seed: row.seed,
+        recordKey: row.record_key,
+        source: row.source,
+        createdAt: row.created_at,
+      }))
     },
     /**
      * Remove one run from the history. Its image rows go with it; the PNG files

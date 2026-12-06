@@ -112,6 +112,15 @@ shots. The workbench's left panel also carries a script picker, mirroring the
 storyboard's own library list: choosing a script switches the workbench source
 to that script's shots.
 
+## Favorites library
+
+Starring an image (an output, or a storyboard shot) copies it into the shared
+favorites library stored in SQLite: the image's location plus the prompt,
+negative, LoRA, strength and seed that produced it. The **Favorites (收藏)**
+tab is that library — a grid of the copied images with a detail panel to read
+and copy the prompt and to remove the entry. Removing a favorite never deletes
+the image file.
+
 The palette above the script box offers themes and keywords (setting, outfit,
 act, mood, camera). Pick a few, set the shot count, and **AI writes script
 (AI 写剧本)** asks the configured text model for a shot list: each scene comes
