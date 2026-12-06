@@ -139,16 +139,74 @@ window.__ModuleLoader__.load({
       '吊袜带': 'garter_belt', '高跟鞋': 'high_heels', '校服': 'school_uniform',
       '特写': 'close-up', '全身': 'full_body', '半身': 'upper_body',
       '背影': 'from_behind', '侧脸': 'profile', '俯视': 'from_above', '仰视': 'from_below',
+      '泳池': 'pool', '阳台': 'balcony', '电梯': 'elevator', '车内': 'car_interior',
+      '酒店房间': 'hotel_room', '图书馆': 'library', '雪地': 'snow', '夜景': 'night',
+      '厨房': 'kitchen', '旗袍': 'cheongsam', '睡衣': 'pajamas', '白衬衫': 'white_shirt',
+      '短裙': 'short_skirt', '束腰': 'corset', '猫耳': 'cat_ears', '项圈': 'collar',
+      '脱衣': 'undressing', '抚摸': 'caressing', '束缚': 'bondage', '自缚': 'self_bondage',
+      '露出': 'exhibitionism', '跨坐': 'straddling', '背对': 'facing_away', '趴跪': 'all_fours',
+      '冷漠': 'cold_expression', '疲惫': 'tired', '兴奋': 'excited', '渴望': 'desire',
+      '戏谑': 'teasing', '第一人称': 'pov', '广角': 'wide_shot', '浅景深': 'depth_of_field',
+      '黑色蕾丝内衣': 'black_lace_lingerie', '白衬衫': 'white_shirt', '泳装': 'swimsuit',
+      '猫耳': 'cat_ears', '束缚': 'bondage', '接吻': 'kiss', '拥抱': 'hug',
     }
 
     /** Keyword palette for the script generator. */
-    const STORY_KEYWORDS = [
-      '卧室', '浴室', '海边', '办公室', '教室', '酒吧', '温泉',
-      '内衣', '比基尼', '女仆装', '丝袜', '吊带裙', '浴巾', '校服',
-      '自慰', '口交', '乳交', '骑乘', '后入', '足交', '颜射', '舔阴',
-      '羞耻', '挑逗', '沉醉', '强势', '害羞',
-      '特写', '全身', '俯视', '背影',
+    const STORY_KEYWORD_GROUPS = [
+      {
+        id: 'scene',
+        label: '场景',
+        words: ['卧室', '浴室', '海边', '办公室', '教室', '酒吧', '温泉', '厨房', '图书馆', '泳池', '阳台', '电梯', '车内', '酒店房间', '森林', '雪地', '雨中', '夜景'],
+      },
+      {
+        id: 'outfit',
+        label: '服装',
+        words: ['内衣', '比基尼', '女仆装', '丝袜', '吊带裙', '浴巾', '校服', '和服', '旗袍', '睡衣', '黑色蕾丝内衣', '白衬衫', '短裙', '泳装', '束腰', '高跟鞋', '猫耳', '项圈'],
+      },
+      {
+        id: 'act',
+        label: '行为',
+        words: ['自慰', '口交', '乳交', '骑乘', '后入', '足交', '颜射', '舔阴', '接吻', '拥抱', '抚摸', '脱衣', '自缚', '束缚', '露出', '跨坐', '背对', '趴跪'],
+      },
+      {
+        id: 'mood',
+        label: '情绪',
+        words: ['羞耻', '挑逗', '沉醉', '强势', '害羞', '冷漠', '疲惫', '兴奋', '渴望', '戏谑'],
+      },
+      {
+        id: 'camera',
+        label: '镜头',
+        words: ['特写', '全身', '半身', '俯视', '仰视', '背影', '侧脸', '第一人称', '广角', '浅景深'],
+      },
     ]
+
+    /** Groups whose chosen words repeat in every shot to keep the look stable. */
+    const FIXED_GROUPS = new Set(['scene', 'outfit'])
+
+    /** Storage key for saved keyword presets. */
+    const PRESET_KEY = 'annerose-workbench.story-presets.v1'
+
+    /** Read the saved keyword presets. */
+    function readPresets() {
+      try {
+        const raw = window.localStorage.getItem(PRESET_KEY)
+        const parsed = raw === null ? [] : JSON.parse(raw)
+        return Array.isArray(parsed)
+          ? parsed.filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string')
+          : []
+      } catch {
+        return []
+      }
+    }
+
+    /** Persist the keyword presets. */
+    function writePresets(list) {
+      try {
+        window.localStorage.setItem(PRESET_KEY, JSON.stringify(list))
+      } catch {
+        // A full storage quota must not break the page.
+      }
+    }
 
     /** Strip training suffixes from a LoRA file name to suggest its trigger. */
     function baseLoraName(lora) {
@@ -277,6 +335,8 @@ window.__ModuleLoader__.load({
 .aw-storyText{min-height:220px;max-height:46vh;resize:vertical}
 .aw-storyActions{display:flex;align-items:center;gap:10px}
 .aw-storyChips{display:flex;flex-wrap:wrap;gap:4px;max-height:130px;overflow:auto;padding:2px 0}
+.aw-storyGroup{margin:2px 0 4px}
+.aw-storyGroupTitle{margin:0 0 2px;color:var(--dsw-alias-label-secondary);font-size:11px}
 .aw-storyLib{display:flex;gap:8px;align-items:center;padding:0 12px 8px}
 .aw-storyLib .aw-select{flex:1;min-width:0}
 .aw-storyGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
@@ -523,6 +583,13 @@ window.__ModuleLoader__.load({
       fileMissing: 'File missing',
       prevResult: 'Previous generation',
       nextResult: 'Next generation',
+      customKeyword: 'Custom keyword',
+      addKeyword: 'Add',
+      randomize: 'Random',
+      presets: 'Presets',
+      savePreset: 'Save preset',
+      presetName: 'Preset name',
+      presetDefault: 'New preset',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -661,6 +728,13 @@ window.__ModuleLoader__.load({
       fileMissing: '文件缺失',
       prevResult: '上一张生成',
       nextResult: '下一张生成',
+      customKeyword: '自定义关键词',
+      addKeyword: '添加',
+      randomize: '随机搭配',
+      presets: '预设',
+      savePreset: '存为预设',
+      presetName: '预设名称',
+      presetDefault: '新预设',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -1375,6 +1449,8 @@ window.__ModuleLoader__.load({
       const [storyError, setStoryError] = useState('')
       const [library, setLibrary] = useState([])
       const [storyFavOnly, setStoryFavOnly] = useState(false)
+      const [customWord, setCustomWord] = useState('')
+      const [presets, setPresets] = useState(readPresets)
       const [favoriteImages, setFavoriteImages] = useState([])
       const [pickedFavorite, setPickedFavorite] = useState(null)
       const request = useRef(null)
@@ -1872,9 +1948,14 @@ window.__ModuleLoader__.load({
         const trigger = typeof storyTrigger === 'string' ? storyTrigger.trim() : ''
         if (trigger !== '' && !text.toLowerCase().includes(trigger.toLowerCase())) parts.push(trigger)
         if (story.prefix.trim() !== '') parts.push(story.prefix.trim())
+        const fixed = story.keywords
+          .filter(word => FIXED_GROUPS.has((STORY_KEYWORD_GROUPS.find(group => group.words.includes(word)) ?? {}).id))
+          .flatMap(word => String(SCENE_ZH[word] ?? word).split(',').map(tag => tag.trim()))
+          .filter(tag => tag !== '' && !text.toLowerCase().includes(tag.toLowerCase()))
+        for (const tag of new Set(fixed)) parts.push(tag)
         if (text !== '') parts.push(text)
         return parts.join(', ')
-      }, [storyTrigger, story.prefix])
+      }, [storyTrigger, story.prefix, story.keywords])
 
       const buildScenePrompt = useCallback((line) => {
         return composePrompt(sceneToPrompt(line))
@@ -2000,6 +2081,64 @@ window.__ModuleLoader__.load({
             : scene)),
         }))
       }, [])
+
+      /** Toggle one keyword in the current script. */
+      const toggleKeyword = useCallback((word) => {
+        setStory((previous) => ({
+          ...previous,
+          keywords: previous.keywords.includes(word)
+            ? previous.keywords.filter(entry => entry !== word)
+            : [...previous.keywords, word],
+        }))
+      }, [])
+
+      /** Add a keyword the palette does not list. */
+      const addCustomKeyword = useCallback(() => {
+        const word = customWord.trim()
+        if (word === '') return
+        setStory((previous) => ({
+          ...previous,
+          keywords: previous.keywords.includes(word) ? previous.keywords : [...previous.keywords, word],
+        }))
+        setCustomWord('')
+      }, [customWord])
+
+      /** Roll one keyword from every group (two for the act). */
+      const randomizeKeywords = useCallback(() => {
+        const pick = list => list[Math.floor(Math.random() * list.length)]
+        const chosen = []
+        for (const group of STORY_KEYWORD_GROUPS) {
+          chosen.push(pick(group.words))
+          if (group.id === 'act') chosen.push(pick(group.words))
+        }
+        setStory(previous => ({ ...previous, keywords: [...new Set(chosen)] }))
+      }, [])
+
+      /** Save the current keyword set as a named preset. */
+      const savePreset = useCallback(() => {
+        let name = ''
+        try {
+          name = window.prompt(t('presetName'), story.theme === '' ? t('presetDefault') : story.theme) ?? ''
+        } catch {
+          name = ''
+        }
+        if (name.trim() === '') return
+        const next = presets.filter(preset => preset.name !== name.trim())
+        next.push({ name: name.trim(), keywords: [...story.keywords], theme: story.theme })
+        setPresets(next)
+        writePresets(next)
+      }, [presets, story.keywords, story.theme, t])
+
+      /** Apply one saved preset. */
+      const applyPreset = useCallback((name) => {
+        const preset = presets.find(item => item.name === name)
+        if (preset === undefined) return
+        setStory(previous => ({
+          ...previous,
+          keywords: Array.isArray(preset.keywords) ? [...preset.keywords] : [],
+          theme: typeof preset.theme === 'string' ? preset.theme : previous.theme,
+        }))
+      }, [presets])
 
       /** Ask the model for a shot list from the selected theme and keywords. */
       const generateScript = useCallback(async () => {
@@ -3033,21 +3172,42 @@ window.__ModuleLoader__.load({
               setStory(previous => ({ ...previous, trigger: value }))
             },
           }),
-          h('div', { className: 'aw-storyChips' },
-            STORY_KEYWORDS.map(word => h('button', {
+          STORY_KEYWORD_GROUPS.map(group => h('div', { key: group.id, className: 'aw-storyGroup' },
+            h('div', { className: 'aw-storyGroupTitle' }, group.label),
+            h('div', { className: 'aw-storyChips' }, group.words.map(word => h('button', {
               key: word,
               type: 'button',
               className: 'aw-chip',
               'aria-pressed': story.keywords.includes(word) ? 'true' : 'false',
-              onClick: () => {
-                setStory(previous => ({
-                  ...previous,
-                  keywords: previous.keywords.includes(word)
-                    ? previous.keywords.filter(entry => entry !== word)
-                    : [...previous.keywords, word],
-                }))
+              onClick: () => { toggleKeyword(word) },
+            }, word))))),
+          h('div', { className: 'aw-storyActions' },
+            h('input', {
+              className: 'aw-input',
+              type: 'text',
+              value: customWord,
+              placeholder: t('customKeyword'),
+              'aria-label': t('customKeyword'),
+              onChange: (event) => { setCustomWord(event.target.value) },
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  addCustomKeyword()
+                }
               },
-            }, word))),
+            }),
+            h('button', { type: 'button', className: 'aw-button', onClick: addCustomKeyword }, t('addKeyword')),
+            h('button', { type: 'button', className: 'aw-button', onClick: randomizeKeywords }, t('randomize'))),
+          h('div', { className: 'aw-storyActions' },
+            h('select', {
+              className: 'aw-select',
+              value: '',
+              'aria-label': t('presets'),
+              onChange: (event) => { applyPreset(event.target.value) },
+            },
+            h('option', { value: '' }, t('presets')),
+            presets.map(preset => h('option', { key: preset.name, value: preset.name }, preset.name))),
+            h('button', { type: 'button', className: 'aw-button', onClick: savePreset }, t('savePreset'))),
           h('textarea', {
             className: 'aw-text aw-storyText',
             value: story.text,

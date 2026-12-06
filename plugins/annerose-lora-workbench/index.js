@@ -802,6 +802,7 @@ async function handleScript(req, res) {
     '- 不要写角色身份特征（发色瞳色等会由 LoRA 提供）；',
     lora === '' ? '' : `- 本次角色由 LoRA「${lora}」提供，触发词是「${trigger === '' ? '由客户端补' : trigger}」；prompt 里不要写角色名或触发词，客户端会自动加在最前面；`,
     '- 不要默认角色叫 annerose；只有触发词本身包含它时才出现；',
+    '- 所有分镜保持同一角色、同一套服装、同一个场景；用户关键词里的服装与场景必须在每一幕 prompt 里重复出现；',
     '- 风格沿用 danbooru 标签：indoors, bedroom, on_bed, sitting, smile, looking_at_viewer, close-up 等；',
     '- 允许成人内容，用标准 tag 表达，不要写露骨散文。',
   ].filter(line => line !== '').join('\n')
