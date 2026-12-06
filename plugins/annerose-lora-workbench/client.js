@@ -295,6 +295,7 @@ window.__ModuleLoader__.load({
 .aw-scenePromptEdit{min-height:70px;max-height:130px;font-size:11px;line-height:1.55;padding:6px 7px}
 .aw-thumbEmpty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:8px;color:var(--dsw-alias-label-secondary);font-size:11px;text-align:center;overflow:hidden}
 .aw-rowEmpty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:var(--dsw-alias-label-secondary);font-size:10px;overflow:hidden}
+.aw-imgBroken{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:6px;color:var(--dsw-alias-label-secondary);font-size:11px;text-align:center;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
 .aw-sourceSelect{flex:0 0 auto;width:240px;height:32px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2)}
 .aw-dsGroup{margin-bottom:10px}
 .aw-dsGroupTitle{margin:2px 6px 4px;color:var(--dsw-alias-label-secondary);font-size:11px;letter-spacing:.03em;text-transform:uppercase}
@@ -519,6 +520,9 @@ window.__ModuleLoader__.load({
       storyNewScript: 'New',
       favEmpty: 'No favorites yet — star an image to copy it here.',
       favPick: 'Pick a favorite to see its prompt and settings.',
+      fileMissing: 'File missing',
+      prevResult: 'Previous generation',
+      nextResult: 'Next generation',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -654,6 +658,9 @@ window.__ModuleLoader__.load({
       storyNewScript: '新建',
       favEmpty: '还没有收藏——给图片点星就会复制到这里。',
       favPick: '选一张收藏的图，查看提示词和参数。',
+      fileMissing: '文件缺失',
+      prevResult: '上一张生成',
+      nextResult: '下一张生成',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -876,6 +883,26 @@ window.__ModuleLoader__.load({
       },
       h('circle', { cx: 9, cy: 9, r: 5.5, stroke: 'currentColor', strokeWidth: 1.6 }),
       h('path', { d: 'm13.2 13.2 4 4', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))
+    }
+
+    /**
+     * An image that degrades to a readable placeholder when its file is gone,
+     * instead of leaving the browser's broken-image glyph in the grid.
+     */
+    function PreviewImage({ src, alt, className, t }) {
+      const [broken, setBroken] = useState(false)
+      useEffect(() => { setBroken(false) }, [src])
+      if (src === '' || src === undefined || broken) {
+        return h('span', { className: `${className ?? ''} aw-imgBroken` }, t('fileMissing'))
+      }
+      return h('img', {
+        src,
+        alt,
+        className,
+        loading: 'lazy',
+        decoding: 'async',
+        onError: () => { setBroken(true) },
+      })
     }
 
     function CloseGlyph({ size }) {
@@ -1293,12 +1320,7 @@ window.__ModuleLoader__.load({
             'aria-current': result.filename === activeFile ? 'true' : 'false',
             title: result.seed === null ? result.filename : `${result.filename} · seed ${String(result.seed)}`,
             onClick: () => { onPickFile(result.filename) },
-          }, h('img', {
-            src: outputImageUrl(result),
-            alt: result.filename,
-            loading: 'lazy',
-            decoding: 'async',
-          })),
+          }, h(PreviewImage, { src: outputImageUrl(result), alt: result.filename, t })),
           result.generationId !== undefined && h('button', {
             type: 'button',
             className: 'aw-resultDelete',
@@ -2063,19 +2085,11 @@ window.__ModuleLoader__.load({
           if (event.key === 'Escape' && zoomed) {
             event.preventDefault()
             setZoomed(false)
-            return
           }
-          if (zoomed || outputZoom || tab !== 'board') return
-          const target = event.target
-          const typing = target instanceof HTMLElement
-            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
-          if (typing || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
-          event.preventDefault()
-          step(event.key === 'ArrowLeft' ? -1 : 1)
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => { window.removeEventListener('keydown', onKeyDown, true) }
-      }, [step, tab, zoomed, outputZoom])
+      }, [zoomed, outputZoom])
 
       /** Tag counts over the whole table, for the ideas tab. */
       const tagCounts = useMemo(() => {
@@ -2277,6 +2291,16 @@ window.__ModuleLoader__.load({
         setViewingFile(panelResults[next].filename)
       }
 
+      /** Step through the generation history of the current record. */
+      const cycleResult = (delta) => {
+        if (viewingResult === null || panelResults.length === 0) return
+        const at = panelResults.findIndex(result => result.filename === viewingResult.filename)
+        const next = panelResults[(at + delta + panelResults.length) % panelResults.length]
+        if (next === undefined) return
+        setViewingFile(next.filename)
+        setShowResult(true)
+      }
+
       useEffect(() => {
         if (viewerIndex === null) return
         const onKeyDown = (event) => {
@@ -2296,6 +2320,28 @@ window.__ModuleLoader__.load({
         window.addEventListener('keydown', onKeyDown, true)
         return () => { window.removeEventListener('keydown', onKeyDown, true) }
       }, [viewerIndex, panelResults])
+
+      useEffect(() => {
+        if (tab !== 'board' || viewerIndex !== null) return
+        const onKeyDown = (event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          const target = event.target
+          const typing = target instanceof HTMLElement
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+          if (typing) return
+          event.preventDefault()
+          const delta = event.key === 'ArrowLeft' ? -1 : 1
+          if (showResult && viewingResult !== null && panelResults.length > 0) {
+            const at = panelResults.findIndex(result => result.filename === viewingResult.filename)
+            const next = panelResults[(at + delta + panelResults.length) % panelResults.length]
+            if (next !== undefined) setViewingFile(next.filename)
+            return
+          }
+          step(delta)
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => { window.removeEventListener('keydown', onKeyDown, true) }
+      }, [tab, viewerIndex, showResult, viewingResult, panelResults, step])
 
       const canvas = h('div', { className: 'aw-canvas' },
         selected === null || stageEmpty
@@ -2329,6 +2375,14 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button', className: 'aw-iconBtn', title: t('next'), 'aria-label': t('next'),
             onClick: () => { step(1) },
+          }, h(ChevronGlyph, { size: 16, direction: 'right' })),
+          showResult && panelResults.length > 1 && h('button', {
+            type: 'button', className: 'aw-iconBtn', title: t('prevResult'), 'aria-label': t('prevResult'),
+            onClick: () => { cycleResult(-1) },
+          }, h(ChevronGlyph, { size: 16, direction: 'left' })),
+          showResult && panelResults.length > 1 && h('button', {
+            type: 'button', className: 'aw-iconBtn', title: t('nextResult'), 'aria-label': t('nextResult'),
+            onClick: () => { cycleResult(1) },
           }, h(ChevronGlyph, { size: 16, direction: 'right' })),
           h('button', {
             type: 'button', className: 'aw-iconBtn', title: t('openImage'), 'aria-label': t('openImage'),
@@ -2527,12 +2581,7 @@ window.__ModuleLoader__.load({
                     }
                     pickOutput(item)
                   },
-                }, h('img', {
-                  src: outputUrl(item),
-                  alt: item.filename,
-                  loading: 'lazy',
-                  decoding: 'async',
-                })),
+                }, h(PreviewImage, { src: outputUrl(item), alt: item.filename, t })),
                 bulkMode && h('span', {
                   className: 'aw-bulkMark',
                   'data-on': bulkKeys.includes(key) ? 'true' : 'false',
@@ -2854,7 +2903,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'aw-sceneImage',
             onClick: () => { setStoryZoom(outputImageUrl(scene)) },
-          }, h('img', { src: outputImageUrl(scene), alt: scene.prompt, loading: 'lazy' }))
+          }, h(PreviewImage, { src: outputImageUrl(scene), alt: scene.prompt, t }))
           : h('div', { className: 'aw-sceneImage aw-sceneEmpty' },
             scene.status === 'error' ? (scene.error ?? t('sceneFailed')) : t('sceneEmpty')),
         scene.source === undefined || scene.source === '' ? null : h('p', { className: 'aw-sceneSource' }, scene.source),
@@ -3076,7 +3125,7 @@ window.__ModuleLoader__.load({
               title: item.filename,
               'aria-current': pickedFavorite !== null && pickedFavorite.id === item.id ? 'true' : 'false',
               onClick: () => { setPickedFavorite(item) },
-            }, h('img', { src: favoriteUrl(item), alt: item.filename, loading: 'lazy', decoding: 'async' })),
+            }, h(PreviewImage, { src: favoriteUrl(item), alt: item.filename, t })),
             h('div', { className: 'aw-tileId' },
               h('span', null, typeof item.prompt === 'string' && item.prompt !== '' ? item.prompt.slice(0, 24) : item.filename)))))),
         h('aside', { className: 'aw-panel', 'aria-label': t('tabFavorites') },
@@ -3087,7 +3136,12 @@ window.__ModuleLoader__.load({
           pickedFavorite === null
             ? h('div', { className: 'aw-hint' }, h('span', null, t('favPick')))
             : h(React.Fragment, null,
-              h('img', { className: 'aw-datasetImage', src: favoriteUrl(pickedFavorite), alt: pickedFavorite.filename }),
+              h(PreviewImage, {
+                className: 'aw-datasetImage',
+                src: favoriteUrl(pickedFavorite),
+                alt: pickedFavorite.filename,
+                t,
+              }),
               h('div', { className: 'aw-meta' },
                 pickedFavorite.lora !== '' ? h('span', null, `${t('loraLabel')}: ${pickedFavorite.lora}`) : null,
                 typeof pickedFavorite.strength === 'number' ? h('span', null, `${t('strengthLabel')}: ${pickedFavorite.strength}`) : null,
