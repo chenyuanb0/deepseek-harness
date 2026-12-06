@@ -1312,13 +1312,13 @@ window.__ModuleLoader__.load({
               className: 'aw-input aw-countInput',
               type: 'number',
               min: 1,
-              max: 8,
+              max: 16,
               step: 1,
               value: count,
               'aria-label': t('countLabel'),
               onChange: (event) => {
                 const next = Number(event.target.value)
-                if (Number.isFinite(next)) onCount(Math.min(8, Math.max(1, Math.trunc(next))))
+                if (Number.isFinite(next)) onCount(Math.min(16, Math.max(1, Math.trunc(next))))
               },
             })),
           h('div', { className: 'aw-fieldHead', style: { marginTop: '10px' } },
@@ -1580,15 +1580,40 @@ window.__ModuleLoader__.load({
         if (typeof entry.filename !== 'string' || entry.filename === '') return
         const key = `${entry.dir ?? ''}/${entry.subfolder ?? ''}/${entry.filename}`
         const existing = favoriteImages.find(item => `${item.dir}/${item.subfolder}/${item.filename}` === key)
+        const tempId = -Date.now()
+        if (existing === undefined) {
+          setFavoriteImages(previous => [{
+            id: tempId,
+            dir: entry.dir ?? '',
+            subfolder: entry.subfolder ?? '',
+            filename: entry.filename,
+            prompt: entry.prompt ?? '',
+            negative: entry.negative ?? '',
+            lora: entry.lora ?? '',
+            strength: typeof entry.strength === 'number' ? entry.strength : null,
+            seed: typeof entry.seed === 'number' ? entry.seed : null,
+            recordKey: entry.recordKey ?? null,
+            source: entry.source ?? null,
+            createdAt: new Date().toISOString(),
+          }, ...previous])
+        } else {
+          setFavoriteImages(previous => previous.filter(item => item.id !== existing.id))
+        }
         try {
-          await fetch(existing === undefined ? `${ROUTE}/favorite-add` : `${ROUTE}/favorite-remove`, {
+          const response = await fetch(existing === undefined ? `${ROUTE}/favorite-add` : `${ROUTE}/favorite-remove`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(existing === undefined ? entry : { id: existing.id }),
           })
-          loadFavorites()
+          if (existing === undefined) {
+            const payload = await response.json().catch(() => ({}))
+            if (Number.isFinite(payload?.id)) {
+              setFavoriteImages(previous => previous.map(item => (
+                item.id === tempId ? { ...item, id: payload.id } : item)))
+            }
+          }
         } catch {
-          // The star simply stays as it was when the host is unreachable.
+          loadFavorites()
         }
       }, [favoriteImages, loadFavorites])
 
@@ -1848,6 +1873,12 @@ window.__ModuleLoader__.load({
           setViewingFile(created[0].filename)
           setRun(previous => ({ ...previous, status: 'done', error: '' }))
           setShowResult(true)
+          if (preferences.seedLock) {
+            setPreferences(previous => ({
+              ...previous,
+              seed: String(Math.floor(Math.random() * 2147483647)),
+            }))
+          }
           setHistoryTick(value => value + 1)
           loadOutputs()
           if (preferences.source.startsWith('script:')) refresh()
@@ -1875,10 +1906,15 @@ window.__ModuleLoader__.load({
           body: JSON.stringify({ id: result.generationId }),
         }).then(async (response) => {
           if (!response.ok) throw new Error(`${String(response.status)}`)
-          setHistoryTick(value => value + 1)
+          setSessionItems(previous => previous.filter(item => !(
+            item.recordId === result.recordId && item.filename === result.filename)))
+          setHistory(previous => ({
+            ...previous,
+            items: previous.items.filter(record => record.id !== result.generationId),
+          }))
           if (viewingFile === result.filename) setViewingFile('')
         }).catch(() => {})
-      }, [t, viewingFile])
+      }, [viewingFile])
 
       /**
        * Sample one training image's caption and open it beside the reference.
@@ -2685,18 +2721,27 @@ window.__ModuleLoader__.load({
         })
       }, [toggleFavoriteEntry])
 
-      const deleteOutput = useCallback((item) => {
-        if (item.generationId === undefined) return
+      const deleteOutput = useCallback((target) => {
+        if (target.generationId === undefined) return
         fetch(`${ROUTE}/history-delete`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ id: item.generationId }),
+          body: JSON.stringify({ id: target.generationId }),
         }).then(async (response) => {
           if (!response.ok) throw new Error(String(response.status))
-          loadOutputs()
-          setHistoryTick(value => value + 1)
+          setOutputs(previous => ({
+            ...previous,
+            items: previous.items.filter(entry => !(
+              entry.dir === target.dir
+              && entry.subfolder === target.subfolder
+              && entry.filename === target.filename)),
+          }))
+          setHistory(previous => ({
+            ...previous,
+            items: previous.items.filter(record => record.id !== target.generationId),
+          }))
         }).catch(() => {})
-      }, [loadOutputs])
+      }, [])
 
       const deleteBulkOutputs = useCallback(() => {
         const targets = outputs.items.filter(item =>
@@ -2709,10 +2754,18 @@ window.__ModuleLoader__.load({
         }).catch(() => null))).then(() => {
           setBulkKeys([])
           setBulkMode(false)
-          loadOutputs()
-          setHistoryTick(value => value + 1)
+          const removed = new Set(targets.map(target => outputKeyOf(target)))
+          setOutputs(previous => ({
+            ...previous,
+            items: previous.items.filter(item => !removed.has(outputKeyOf(item))),
+          }))
+          const removedIds = new Set(targets.map(target => target.generationId))
+          setHistory(previous => ({
+            ...previous,
+            items: previous.items.filter(record => !removedIds.has(record.id)),
+          }))
         })
-      }, [outputs.items, bulkKeys, loadOutputs])
+      }, [outputs.items, bulkKeys])
 
       const outputGrid = outputs.status === 'loading'
         ? h(LoadingBar, { label: t('loadingRecords', { label: t('tabOutputs') }) })
