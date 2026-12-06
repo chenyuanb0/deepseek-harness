@@ -118,7 +118,7 @@ window.__ModuleLoader__.load({
      * become a usable prompt without leaving the page.
      */
     const SCENE_ZH = {
-      '海边': 'beach, ocean', '沙滩': 'beach', '海边': 'beach, ocean',
+      '海边': 'beach, ocean', '沙滩': 'beach',
       '夜晚': 'night', '深夜': 'night', '白天': 'day', '清晨': 'morning',
       '黄昏': 'sunset', '日落': 'sunset', '阳光': 'sunlight', '阴天': 'cloudy',
       '室内': 'indoors', '室外': 'outdoors', '卧室': 'bedroom', '客厅': 'living_room',
@@ -141,14 +141,13 @@ window.__ModuleLoader__.load({
       '背影': 'from_behind', '侧脸': 'profile', '俯视': 'from_above', '仰视': 'from_below',
       '泳池': 'pool', '阳台': 'balcony', '电梯': 'elevator', '车内': 'car_interior',
       '酒店房间': 'hotel_room', '图书馆': 'library', '雪地': 'snow', '夜景': 'night',
-      '厨房': 'kitchen', '旗袍': 'cheongsam', '睡衣': 'pajamas', '白衬衫': 'white_shirt',
-      '短裙': 'short_skirt', '束腰': 'corset', '猫耳': 'cat_ears', '项圈': 'collar',
-      '脱衣': 'undressing', '抚摸': 'caressing', '束缚': 'bondage', '自缚': 'self_bondage',
+      '旗袍': 'cheongsam', '睡衣': 'pajamas',
+      '短裙': 'short_skirt', '束腰': 'corset', '项圈': 'collar',
+      '脱衣': 'undressing', '抚摸': 'caressing', '自缚': 'self_bondage',
       '露出': 'exhibitionism', '跨坐': 'straddling', '背对': 'facing_away', '趴跪': 'all_fours',
       '冷漠': 'cold_expression', '疲惫': 'tired', '兴奋': 'excited', '渴望': 'desire',
       '戏谑': 'teasing', '第一人称': 'pov', '广角': 'wide_shot', '浅景深': 'depth_of_field',
-      '黑色蕾丝内衣': 'black_lace_lingerie', '白衬衫': 'white_shirt', '泳装': 'swimsuit',
-      '猫耳': 'cat_ears', '束缚': 'bondage', '接吻': 'kiss', '拥抱': 'hug',
+      '黑色蕾丝内衣': 'black_lace_lingerie',
     }
 
     /** Keyword palette for the script generator. */
@@ -470,6 +469,8 @@ window.__ModuleLoader__.load({
       trashPick: 'Pick a deleted image to restore or purge it.',
       restoreItem: 'Restore',
       purgeItem: 'Delete permanently',
+      trashEmptyAll: 'Empty trash',
+      trashEmptyConfirm: 'Permanently delete every file in the trash?',
       tabLabel: 'Views',
       searchPlaceholder: 'Search prompt or tag',
       searchLabel: 'Search prompts and tags',
@@ -622,6 +623,8 @@ window.__ModuleLoader__.load({
       trashPick: '选一张已删除的图，可恢复或彻底删除。',
       restoreItem: '恢复',
       purgeItem: '彻底删除',
+      trashEmptyAll: '清空回收站',
+      trashEmptyConfirm: '确定彻底删除回收站里的所有文件？',
       tabLabel: '视图',
       searchPlaceholder: '搜索提示词或标签',
       searchLabel: '搜索提示词与标签',
@@ -800,7 +803,11 @@ window.__ModuleLoader__.load({
             .filter(([key, trigger]) => key !== '' && typeof trigger === 'string'))
           : {},
         edited: normalizeEdited(value.edited),
-        source: typeof value.source === 'string' && (value.source === 'table' || value.source.startsWith('dataset:'))
+        source: typeof value.source === 'string' && (
+          value.source === 'table'
+          || value.source.startsWith('dataset:')
+          || value.source.startsWith('script:')
+          || value.source.startsWith('raw:'))
           ? value.source
           : 'table',
         count: [1, 2, 3, 4].includes(value.count) ? value.count : 1,
@@ -1942,6 +1949,7 @@ window.__ModuleLoader__.load({
             subfolder: image.subfolder,
             type: image.type,
             recordId: item.id,
+            generationId: Number.isFinite(payload.generationId) ? payload.generationId : undefined,
             at,
             seed: typeof payload.seed === 'number' ? payload.seed : null,
             lora: preferences.lora === '' ? comfy.lora : preferences.lora,
@@ -3502,7 +3510,18 @@ window.__ModuleLoader__.load({
           h('div', { className: 'aw-sideHead' },
             h('h2', { className: 'aw-sideTitle' }, t('tabTrash')),
             h('span', { className: 'aw-badge' }, String(trash.items.length)),
-            h('span', { className: 'aw-spacer' })),
+            h('span', { className: 'aw-spacer' }),
+            trash.items.length === 0 ? null : h('button', {
+              type: 'button',
+              className: 'aw-chip',
+              onClick: () => {
+                if (!window.confirm(t('trashEmptyConfirm'))) return
+                fetch(`${ROUTE}/trash-empty`, { method: 'POST' }).then(() => {
+                  setTrash({ status: 'done', items: [], error: '' })
+                  setPickedTrash(null)
+                }).catch(() => { loadTrash() })
+              },
+            }, t('trashEmptyAll'))),
           trash.status === 'loading'
             ? h(LoadingBar, { label: t('tabTrash') })
             : trash.status === 'error'

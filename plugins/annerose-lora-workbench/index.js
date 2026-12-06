@@ -199,8 +199,7 @@ async function respondItems(request, origin) {
     if (raw === undefined) return failure(404, 'unknown raw directory')
     const found = []
     await walkOutputs(raw.path, '', found, 6)
-    const items = []
-    for (const entry of found) {
+    const items = await Promise.all(found.map(async (entry) => {
       const relative = entry.subfolder === '' ? entry.filename : `${entry.subfolder}/${entry.filename}`
       let prompt = ''
       try {
@@ -208,7 +207,7 @@ async function respondItems(request, origin) {
       } catch {
         // Raw originals usually have no caption.
       }
-      items.push({
+      return {
         id: `raw:${id}:${relative}`,
         file: relative,
         source: typeof raw.label === 'string' ? raw.label : relative,
@@ -219,8 +218,8 @@ async function respondItems(request, origin) {
         width: null,
         height: null,
         imageUrl: `${ROUTE}/raw-image?root=${encodeURIComponent(id)}&path=${encodeURIComponent(relative)}`,
-      })
-    }
+      }
+    }))
     return jsonReply({
       dataFile: raw.path,
       readAt: new Date().toISOString(),
@@ -742,7 +741,7 @@ async function runGeneration(input) {
         // A storyboard write-back must never fail the generation itself.
       }
     }
-    return { status: 200, body: { ok: true, promptId, seed, images } }
+    return { status: 200, body: { ok: true, promptId, seed, images, generationId: historyId ?? null } }
   } catch (error) {
     if (history !== null && historyId !== null) history.fail(historyId, error, Date.now() - startedAt)
     return { status: 504, body: { error: error instanceof Error ? error.message : String(error) } }
@@ -1719,6 +1718,29 @@ async function handleTrashPurge(req, res) {
   writeJson(res, 200, { ok: true })
 }
 
+/** Permanently delete every trashed file. */
+async function handleTrashEmpty(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const config = await readConfig()
+  const found = []
+  await walkOutputs(config.trashDir, '', found, 6)
+  let removed = 0
+  for (const entry of found) {
+    const target = join(config.trashDir, entry.subfolder, entry.filename)
+    try {
+      await unlink(target)
+      removed += 1
+    } catch {
+      // Skip files that vanished meanwhile.
+    }
+  }
+  writeJson(res, 200, { ok: true, removed })
+}
+
 /**
  * Answer one dataset version's images and their captions.
  * @param request - the read; `path` names the version inside the root.
@@ -1985,6 +2007,14 @@ export function apply(ctx) {
       handler: handleTrashPurge,
     }),
     'annerose-gallery: trash purge handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/trash-empty`,
+      handler: handleTrashEmpty,
+    }),
+    'annerose-gallery: trash empty handler',
   )
   ctx.effect(
     () => ctx.webServer.register({
