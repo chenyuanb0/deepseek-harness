@@ -18,6 +18,9 @@
   "llmModel": "deepseek-flash",
   "dbPath": "D:\\lora-work\\workbench.db",
   "trashDir": "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\_trash",
+  "rawDirs": [
+    { "id": "annerose-raw", "label": "原图 · 安妮洛兹", "path": "D:\\lora-work\\source-pic\\安妮洛兹" }
+  ],
   "outputDirs": [
     "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose-workbench",
     "D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\annerose"

@@ -594,6 +594,7 @@ window.__ModuleLoader__.load({
       presetName: 'Preset name',
       presetDefault: 'New preset',
       dragResize: 'Drag to resize',
+      reveal: 'Open location',
       outputSearchPlaceholder: 'Search prompt, file or record',
       sortLabel: 'Sort',
       sortNew: 'Newest first',
@@ -745,6 +746,7 @@ window.__ModuleLoader__.load({
       presetName: '预设名称',
       presetDefault: '新预设',
       dragResize: '拖动调整宽度',
+      reveal: '打开位置',
       outputSearchPlaceholder: '搜索 prompt、文件名或记录',
       sortLabel: '排序',
       sortNew: '最新在前',
@@ -1024,6 +1026,16 @@ window.__ModuleLoader__.load({
       h('path', {
         d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5V9h-4.5',
         fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+    }
+
+    function FolderGlyph({ size }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true',
+      },
+      h('path', {
+        d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round',
       }))
     }
 
@@ -1515,7 +1527,9 @@ window.__ModuleLoader__.load({
               : [],
             error: '',
             readAt: typeof payload.readAt === 'string' ? payload.readAt : null,
-            sourceKind: payload?.source?.kind === 'dataset' ? 'dataset' : 'table',
+            sourceKind: payload?.source?.kind === 'dataset' || payload?.source?.kind === 'raw'
+              ? payload.source.kind
+              : 'table',
           })
         }).catch((error) => {
           if (controller.signal.aborted) return
@@ -1631,6 +1645,15 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (preferences.tab === 'trash') loadTrash()
       }, [preferences.tab, loadTrash])
+
+      /** Ask the Host to open the selected data source in Explorer. */
+      const revealSource = useCallback((source) => {
+        fetch(`${ROUTE}/reveal`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ source }),
+        }).catch(() => {})
+      }, [])
 
       /** Add or remove one image in the favorites library. */
       const toggleFavoriteEntry = useCallback(async (entry) => {
@@ -2412,6 +2435,12 @@ window.__ModuleLoader__.load({
           },
         }, sources.map(source => h('option', { key: source.id, value: source.id },
           `${source.label} · ${String(source.count)}`))),
+        h('button', {
+          type: 'button',
+          className: 'aw-button',
+          title: t('reveal'),
+          onClick: () => { revealSource(preferences.source) },
+        }, h(FolderGlyph, { size: 14 }), h('span', null, t('reveal'))),
         h('div', { className: 'aw-search' },
           h(SearchGlyph, { size: 14 }),
           h('input', {
@@ -2431,7 +2460,7 @@ window.__ModuleLoader__.load({
             title: t('clearSearch'),
             onClick: () => { setPreferences(previous => ({ ...previous, query: '' })) },
           }, h(CloseGlyph, { size: 12 }))),
-        records.sourceKind !== 'dataset' && h('div', { className: 'aw-chips', role: 'group', 'aria-label': t('ratingLabel') },
+        records.sourceKind === 'table' && h('div', { className: 'aw-chips', role: 'group', 'aria-label': t('ratingLabel') },
           h('button', {
             type: 'button',
             className: 'aw-chip',

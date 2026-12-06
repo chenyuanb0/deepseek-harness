@@ -19,6 +19,7 @@
  */
 import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
+import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { openHistory } from './history.js'
@@ -51,6 +52,9 @@ const DEFAULT_CONFIG = {
   datasetRoot: 'D:\\lora-work\\dataset',
   dbPath: 'D:\\lora-work\\workbench.db',
   trashDir: 'D:\\Comfy-Desktop\\ComfyUI-Shared\\output\\_trash',
+  rawDirs: [
+    { id: 'annerose-raw', label: '原图 · 安妮洛兹', path: 'D:\\lora-work\\source-pic\\安妮洛兹' },
+  ],
   scriptsFile: 'D:\\lora-work\\scripts.json',
   llmProvider: 'deepseek-official',
   llmModel: 'deepseek-flash',
@@ -188,6 +192,43 @@ async function respondItems(request, origin) {
       })),
     })
   }
+  if (source.startsWith('raw:')) {
+    const id = source.slice('raw:'.length)
+    const config = await readConfig()
+    const raw = (Array.isArray(config.rawDirs) ? config.rawDirs : []).find(item => item.id === id)
+    if (raw === undefined) return failure(404, 'unknown raw directory')
+    const found = []
+    await walkOutputs(raw.path, '', found, 6)
+    const items = []
+    for (const entry of found) {
+      const relative = entry.subfolder === '' ? entry.filename : `${entry.subfolder}/${entry.filename}`
+      let prompt = ''
+      try {
+        prompt = await readFile(join(raw.path, entry.subfolder, `${entry.filename.replace(/\.[^.]+$/u, '')}.txt`), 'utf8')
+      } catch {
+        // Raw originals usually have no caption.
+      }
+      items.push({
+        id: `raw:${id}:${relative}`,
+        file: relative,
+        source: typeof raw.label === 'string' ? raw.label : relative,
+        rating: '',
+        tags: [],
+        prompt,
+        negative: '',
+        width: null,
+        height: null,
+        imageUrl: `${ROUTE}/raw-image?root=${encodeURIComponent(id)}&path=${encodeURIComponent(relative)}`,
+      })
+    }
+    return jsonReply({
+      dataFile: raw.path,
+      readAt: new Date().toISOString(),
+      count: items.length,
+      source: { kind: 'raw', id, label: typeof raw.label === 'string' ? raw.label : id },
+      items,
+    })
+  }
   if (source.startsWith('dataset:')) {
     const id = source.slice('dataset:'.length)
     const target = await datasetPath(id)
@@ -293,6 +334,73 @@ let storeInit
 let backfilled = false
 /** Host context, kept so the script handler can reach the model service. */
 let pluginCtx
+
+/** Stream one image from a configured raw-originals directory. */
+async function respondRawImage(request) {
+  const params = new URL(request.url).searchParams
+  const id = params.get('root') ?? ''
+  const relative = params.get('path') ?? ''
+  const config = await readConfig()
+  const raw = (Array.isArray(config.rawDirs) ? config.rawDirs : []).find(item => item.id === id)
+  if (raw === undefined) return failure(404, 'unknown raw directory')
+  const base = resolve(raw.path)
+  const target = resolve(base, relative)
+  if (target !== base && !target.startsWith(`${base}\\`) && !target.startsWith(`${base}/`)) {
+    return failure(400, 'invalid image path')
+  }
+  let bytes
+  try {
+    bytes = await readFile(target)
+  } catch {
+    return failure(404, 'image not found')
+  }
+  const type = CONTENT_TYPES.get(extname(target).toLowerCase()) ?? 'application/octet-stream'
+  return new Response(bytes, { headers: { 'content-type': type, 'cache-control': 'private, max-age=3600' } })
+}
+
+/**
+ * Raw handler for `POST /reveal`: open the source's folder (or file) in the
+ * system file manager so the user can delete or reorganise it.
+ */
+async function handleReveal(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  let body
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    writeJson(res, 400, { error: 'invalid JSON body' })
+    return
+  }
+  const source = typeof body?.source === 'string' ? body.source : ''
+  const config = await readConfig()
+  let target
+  if (source === 'table') target = DATA_FILE
+  else if (source.startsWith('script:')) target = config.scriptsFile
+  else if (source.startsWith('raw:')) {
+    const raw = (Array.isArray(config.rawDirs) ? config.rawDirs : []).find(item => item.id === source.slice('raw:'.length))
+    target = raw?.path
+  } else if (source.startsWith('dataset:')) target = join(config.datasetRoot, source.slice('dataset:'.length))
+  if (typeof target !== 'string' || target === '') {
+    writeJson(res, 400, { error: 'unknown source' })
+    return
+  }
+  let info
+  try {
+    info = await stat(target)
+  } catch {
+    writeJson(res, 404, { error: 'path not found' })
+    return
+  }
+  const args = info.isDirectory() ? [target] : [`/select,${target}`]
+  spawn('explorer.exe', args, { detached: true, stdio: 'ignore' }).unref()
+  writeJson(res, 200, { ok: true })
+}
 
 /** Read the storyboard scripts kept beside the workbench database. */
 async function readScripts() {
@@ -1258,6 +1366,16 @@ async function respondSources(origin) {
       count: Array.isArray(script.scenes) ? script.scenes.length : 0,
     })
   }
+  for (const raw of Array.isArray(config.rawDirs) ? config.rawDirs : []) {
+    const found = []
+    await walkOutputs(raw.path, '', found, 6)
+    sources.push({
+      id: `raw:${String(raw.id)}`,
+      kind: 'raw',
+      label: typeof raw.label === 'string' ? raw.label : String(raw.id),
+      count: found.length,
+    })
+  }
   return jsonReply({ sources })
 }
 
@@ -1717,6 +1835,7 @@ async function respond(request, origin) {
   if (path === `${ROUTE}/favorites`) return respondFavorites()
   if (path === `${ROUTE}/trash`) return respondTrash()
   if (path === `${ROUTE}/trash-image`) return respondTrashImage(request)
+  if (path === `${ROUTE}/raw-image`) return respondRawImage(request)
   if (path === `${ROUTE}/image`) return respondImage(request, origin)
   if (path === `${ROUTE}/status`) return respondStatus()
   if (path === `${ROUTE}/outputs`) return respondOutputs()
@@ -1823,6 +1942,14 @@ export function apply(ctx) {
       handler: handleTrashPurge,
     }),
     'annerose-gallery: trash purge handler',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({
+      kind: 'exact',
+      path: `${ROUTE}/reveal`,
+      handler: handleReveal,
+    }),
+    'annerose-gallery: reveal handler',
   )
   ctx.effect(
     () => ctx.webServer.register({ kind: 'prefix', path: ROUTE, resource }),
