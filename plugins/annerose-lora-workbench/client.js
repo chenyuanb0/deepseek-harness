@@ -854,6 +854,15 @@ window.__ModuleLoader__.load({
       return `${ROUTE}/image?id=${encodeURIComponent(item.id)}`
     }
 
+    /** The sampling frame for a record, matching the Host's one-megapixel rule. */
+    function frameSize(width, height) {
+      const w = Number.isFinite(width) && width > 0 ? width : 1024
+      const h = Number.isFinite(height) && height > 0 ? height : 1024
+      const scale = Math.sqrt(1048576 / (w * h))
+      const snap = value => Math.max(512, Math.min(1536, Math.round(value / 64) * 64))
+      return { width: snap(w * scale), height: snap(h * scale) }
+    }
+
     /**
      * The browser URL of one generated file. History rows name their output
      * root and are read straight from disk; a just-finished run is read back
@@ -1756,6 +1765,8 @@ window.__ModuleLoader__.load({
             seed: typeof payload.seed === 'number' ? payload.seed : null,
             lora: preferences.lora === '' ? comfy.lora : preferences.lora,
             strength: preferences.strength,
+            width: frameSize(item.width, item.height).width,
+            height: frameSize(item.width, item.height).height,
           }))
           setSessionItems(previous => [...previous, ...created])
           setViewingFile(created[0].filename)
@@ -2249,6 +2260,8 @@ window.__ModuleLoader__.load({
         at: Date.parse(record.createdAt) || 0,
         recordId: record.recordKey,
         seed: record.seed,
+        width: Number.isFinite(record.width) ? record.width : (Number.isFinite(image.width) ? image.width : null),
+        height: Number.isFinite(record.height) ? record.height : (Number.isFinite(image.height) ? image.height : null),
       })))
       const seenResults = new Set()
       const panelResults = recordedResults
@@ -2269,6 +2282,12 @@ window.__ModuleLoader__.load({
           ? resultUrl
           : imageUrl(selected)
       const stageEmpty = selected !== null && (stageUrl === null || stageUrl === '')
+      const stageIsResult = showResult && resultUrl !== null && viewingResult !== null
+      const stageFile = selected === null
+        ? ''
+        : stageIsResult ? viewingResult.filename : (selected.file !== '' ? selected.file : selected.id)
+      const stageWidth = stageIsResult ? viewingResult.width : selected === null ? null : selected.width
+      const stageHeight = stageIsResult ? viewingResult.height : selected === null ? null : selected.height
 
       const viewerResult = viewerIndex === null ? null : panelResults[viewerIndex] ?? null
       const viewerUrl = viewerResult === null ? null : outputImageUrl(viewerResult)
@@ -2389,10 +2408,10 @@ window.__ModuleLoader__.load({
             onClick: openViewer,
           }, h(ZoomGlyph, { size: 16 }))),
         selected !== null && h('div', { className: 'aw-canvasFoot' },
-          h('span', null, selected.file !== '' ? selected.file : selected.id),
+          h('span', null, stageFile),
           h('span', { className: 'aw-spacer' }),
-          selected.width !== null && selected.height !== null
-            ? h('span', null, `${String(selected.width)} × ${String(selected.height)}`)
+          Number.isFinite(stageWidth) && Number.isFinite(stageHeight)
+            ? h('span', null, `${String(stageWidth)} × ${String(stageHeight)}`)
             : null))
 
       const panel = selected === null
